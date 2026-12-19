@@ -1,7 +1,8 @@
 # Baut und testet den Dateisortierer automatisch für Windows und Linux.
 # - Bei jedem Hochladen (push): Tests + fertige Programme als "Artifacts"
-# - Bei einem Versions-Tag (z. B. v0.1.0): zusätzlich ein "Release" mit
-#   ZIP (Windows) und tar.gz (Linux) zum Herunterladen.
+# - Bei einem Release (auf GitHub: "Releases" -> "Draft a new release",
+#   Tag z. B. v0.1.0): ZIP (Windows) und tar.gz (Linux) werden automatisch
+#   an das Release angehängt.
 
 name: Bauen und testen
 
@@ -10,6 +11,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  release:
+    types: [published]   # Release auf GitHub angelegt -> Dateien anhängen
   workflow_dispatch:
 
 permissions:
