@@ -1,0 +1,89 @@
+KI-MODELLANALYSE für den Dateisortierer
+Stand: 19.12.2026 | Version 0.2 | Autor: Claude | Bezug: F23-F31, N6, N19, A3, A4
+
+=== 1. RAHMENBEDINGUNGEN ===
+- Kostenlos und frei weitergebbar: nur Modelle unter Apache 2.0 oder MIT.
+- Läuft offline. Die KI-Engine steckt in der Programmdatei, die Modelle
+  liegen als eigene Dateien im Ordner "modelle" daneben (N6, Variante B).
+- Zielhardware: 8 GB Arbeitsspeicher, keine Grafikkarte (N19). Davon
+  bleiben nach Betriebssystem und Programm grob 3-4 GB für die KI.
+- Muss deutsche Themennamen und deutsche Dokumente verstehen.
+- Stufe 2 und Stufe 3 laufen nie gleichzeitig (N19).
+
+=== 2. ROLLEN DER MODELLE ===
+Stufe 2 - Klassifikationsmodell: vergleicht jedes Bild mit der
+  Themenliste (F28). Schnell, für alle Bilder.
+Stufe 3 - Bild-Sprachmodell: genaue Analyse für unsichere Bilder und für
+  Dokumente. Zwei Modi wählbar (F30): "Schnell" und "Gründlich".
+
+=== 3. EMPFOHLENE AUSSTATTUNG (Modellordner) ===
+Rolle                Modell                  Lizenz       Größe (Schätzung)
+Stufe 2              SigLIP 2 Base           Apache 2.0   unter 1 GB
+Stufe 3 "Schnell"    Qwen3.5-0.8B (Q4)       Apache 2.0   ca. 0,5-1 GB inkl. Bildteil
+Stufe 3 "Gründlich"  Qwen3.5-2B (Q4)         Apache 2.0   ca. 1,5-2 GB inkl. Bildteil
+Gesamt                                                     ca. 3-4 GB
+
+Begründung:
+- SigLIP 2: mehrsprachig (deutsche Themen), für Zero-Shot-Klassifikation
+  gebaut, von Candle (reines Rust) unterstützt.
+- Qwen3.5-0.8B und -2B: gleiche Familie, gleiche Lizenz, gleiche Technik
+  und gleiche Anweisungen (Prompts) -> der Modus-Schalter kostet kaum
+  Entwicklungsaufwand. Nativ multimodal, 201 Sprachen.
+- Beide Modi passen in 8 GB RAM. Empfehlung des Programms (F30):
+  unter ca. 6 GB freiem Speicher "Schnell", sonst "Gründlich" (Schwelle im
+  Test festlegen).
+- Spätere Erweiterung ohne Programmänderung denkbar: größere Modelle
+  (z. B. Qwen3.5-4B) für Rechner mit 16 GB oder mehr.
+
+=== 4. GEGENKANDIDATEN (nur im Test) ===
+Gemma 4 E2B (Google, Apache 2.0):
+  Hinweis aus Gemini-Review: Wegen sogenannter Per-Layer-Embeddings hat
+  das Modell deutlich mehr Gesamtparameter als die "2B" im Namen; der
+  Speicherbedarf liegt voraussichtlich klar über Qwen3.5-2B. (Zahlen von
+  Claude nicht unabhängig geprüft; im Test messen.)
+LFM2.5-VL, MiniCPM-V: nur zulässig, wenn die Lizenzprüfung Apache 2.0 oder
+  MIT ergibt. Nach aktuellem Kenntnisstand steht LFM unter einer eigenen
+  Lizenz -> voraussichtlich ausgeschlossen.
+
+=== 5. TECHNIK ===
+- Laufzeit Stufe 2: Candle (reines Rust).
+- Laufzeit Stufe 3: llama.cpp über Rust-Anbindung (Bildunterstützung über
+  libmtmd). Benötigt beim Bauen einen C++-Compiler, nicht beim Anwender.
+- A4 Prüfauftrag: Kann eine einzige Laufzeit beide Stufen abdecken?
+  Optionen: (a) Candle für beides - nur wenn Candle Qwen3.5 unterstützt;
+  (b) llama.cpp für beides - nur wenn ein SigLIP-Abgleich dort sauber
+  möglich ist. ONNX Runtime wird nicht bevorzugt (C++-Bibliothek, schwer
+  in eine Einzeldatei einzubauen). Wenn keine Option trägt, bleibt es bei
+  Candle + llama.cpp; da die Stufen nacheinander laufen, entsteht kein
+  doppelter Speicherbedarf.
+- Modelldateien werden aus dem Ordner direkt in den Speicher eingeblendet
+  und beim Start per Prüfsumme kontrolliert (F31).
+
+=== 6. TESTPLAN VOR DER ENDGÜLTIGEN AUSWAHL ===
+1. Testsatz (nur Kopien):
+   - ca. 200-300 eigene Fotos, von Hand den Themen aus F28 zugeordnet
+   - ca. 50 Dokumente gemischt (PDF, Word, Excel)
+   - gezielt: abfotografierte und gescannte DIN-A4-Rechnungen und
+     Behördenbriefe mit kleiner Schrift
+   - einige PDFs mit "schwierigem" Text (eingebettete Schriften)
+2. Testgerät: Laptop mit 8 GB RAM ohne Grafikkarte, Windows und Linux Mint.
+3. Messen: Trefferquote je Thema, Sekunden pro Datei, Spitzen-Speicher-
+   bedarf - für Stufe 2, Stufe 3 "Schnell", Stufe 3 "Gründlich" und die
+   Gegenkandidaten.
+4. Optional: reine Rust-Texterkennung (z. B. ocrs) + Textmodell gegen das
+   Bild-Sprachmodell bei Rechnungen vergleichen (betrifft F27 [K]).
+   Eignung für deutsche Umlaute ist dabei zu prüfen.
+5. Ergebnis und Entscheidung ins Entscheidungsprotokoll (A3, A4).
+
+=== 7. OFFENE PUNKTE ===
+- Unterstützung von Qwen3.5 in der verwendeten llama.cpp-Version und
+  -Rust-Anbindung prüfen.
+- Lizenzhinweise aller Modelle in LIZENZEN.txt und im "Über"-Dialog.
+- Modelle werden laufend erneuert: Liste vor Beginn der KI-Umsetzung
+  erneut prüfen.
+
+=== ÄNDERUNGSVERLAUF ===
+0.1  19.12.2026  Erste Fassung
+0.2  19.12.2026  Gemini-Review eingearbeitet; Variante B (Modellordner);
+                 Modi Schnell (Qwen3.5-0.8B) / Gründlich (Qwen3.5-2B);
+                 Prüfauftrag eine Laufzeit; Testplan um Rechnungen ergänzt

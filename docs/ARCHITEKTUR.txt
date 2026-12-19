@@ -1,0 +1,446 @@
+ARCHITEKTURENTWURF: Dateisortierer mit Duplikaterkennung
+Stand: 19.12.2026 | Version 0.2 (Entwurf) | Autor: Claude, Review: Gemini
+Grundlage: PROJEKT_Anforderungen v1.0, KI_Modellanalyse v0.2
+Verweise auf Anforderungen in eckigen Klammern, z. B. [F5], [S8].
+
+======================================================================
+1. LEITGEDANKEN
+======================================================================
+L1  Sicherheit vor Tempo. Keine Aktion ohne Journal-Eintrag, kein
+    Überschreiben, kein endgültiges Löschen. [S1-S11]
+L2  "Erst planen, dann ausführen". Jeder Schritt (Duplikate, Sortieren,
+    KI-Sortierung) erzeugt zuerst einen PLAN (Liste geplanter Aktionen).
+    Der Trockenlauf zeigt den Plan [S1]; die Ausführung arbeitet den Plan
+    über das Journal ab [S8]. Vorschau und Ausführung nutzen damit
+    denselben Code - was angezeigt wird, ist genau das, was passiert.
+L3  Die Datenbank ist das Gedächtnis. Alles, was lange dauert (Scan,
+    Hashen, KI), wird laufend gespeichert und ist fortsetzbar. [F4, F5, F26]
+L4  Kern ohne Oberfläche. Die gesamte Logik liegt in einer Bibliothek, die
+    Oberfläche und Kommandozeile nur bedienen. [N14]
+L5  Betriebssystem-Besonderheiten an EINER Stelle (Modul "plattform").
+    [N2, N3, N12, N15, N18]
+L6  Nichts blockiert die Oberfläche. Lange Arbeiten laufen in Hintergrund-
+    Threads, sind jederzeit abbrechbar und melden Fortschritt. [N10]
+
+======================================================================
+2. GESAMTBILD
+======================================================================
+
+   +-----------------------------------------------------------+
+   |  dateisortierer (EINE ausführbare Datei) [N6]              |
+   |                                                           |
+   |   +-------------+      +----------------+                 |
+   |   | Oberfläche  |      | Kommandozeile  |   [N7, N8]      |
+   |   | (egui)      |      | (Unterbefehle) |                 |
+   |   +------+------+      +-------+--------+                 |
+   |          |   Befehle / Fortschritt  |                      |
+   |   +------v-------------------------v-----------------+    |
+   |   |                    KERN                          |    |
+   |   |  scan | hash | duplikate | sortieren | plan      |    |
+   |   |  ausfuehrung+journal | quarantaene | protokoll   |    |
+   |   +----+-----------------+------------------+--------+    |
+   |        |                 |                  |             |
+   |   +----v-----+    +------v------+    +------v-------+     |
+   |   |plattform |    | datenbank   |    |     ki       |     |
+   |   |Win/Linux |    | (SQLite)    |    | Stufe 2 + 3  |     |
+   |   +----------+    +-------------+    +------+-------+     |
+   +---------------------------------------------|-------------+
+                                                 v
+                                   modelle\  (Ordner daneben) [N6]
+
+Ablauf für den Nutzer [F18, F24]:
+  Scannen -> Duplikate prüfen -> Plan Quarantäne -> ausführen
+          -> Plan Sortieren -> ausführen
+          -> Frage "Mit KI nach Themen sortieren?"
+          -> KI-Analyse (Stufe 2, dann Stufe 3) -> Plan KI-Sortierung
+          -> ausführen
+
+======================================================================
+3. CODE-STRUKTUR (Rust-Workspace)
+======================================================================
+Ein Cargo-Workspace mit mehreren Teilpaketen ("Crates"). Am Ende wird
+alles zu EINER Programmdatei gebunden.
+
+dateisortierer/
+  Cargo.toml                 Workspace
+  crates/
+    kern/                    gesamte Fachlogik, ohne Oberfläche [N14]
+      scan/                  Verzeichnisse durchlaufen, Metadaten
+      hash/                  Teil-Hash, voller Hash (BLAKE3) [N13]
+      duplikate/             Gruppenbildung, Behalten-Regeln [F6-F9, F16, F17]
+      sortieren/             Regeln Typ/Datum/EXIF, Zielpfade [F11-F14, F19-F22]
+      plan/                  Plan-Erzeugung, Konfliktlösung [F13, L2]
+      ausfuehrung/           Aktionen, Journal, Wiederherstellung [S2-S9]
+      quarantaene/           Ablage, Manifest, Leeren [S2, S7]
+      protokoll/             Aktionsprotokoll, Rückgängig [S3, S4]
+      bericht/               CSV/HTML-Berichte [F7, F8]
+    plattform/               Windows/Linux-Besonderheiten [L5]
+    datenbank/               SQLite-Schema, Migrationen, Zugriffe
+    ki/                      Stufe 2, Stufe 3, Modellverwaltung,
+                             Dokumenttext [F23-F31]
+    oberflaeche/             egui-Fenster und Ansichten [N8]
+    app/                     main(): startet Oberfläche ODER Kommandozeile
+  tests/                     Integrationstests mit erzeugten Testordnern
+  werkzeuge/                 Hilfsprogramme (Testdaten erzeugen, Build)
+
+Kommandozeile und Oberfläche in einer Datei [N6, N7]:
+  dateisortierer                 -> startet die Oberfläche
+  dateisortierer scan <Ordner>   -> Kommandozeile
+  (Windows-Detail: Die Datei wird als Fensterprogramm gebaut und hängt
+  sich bei Kommandozeilenaufruf an das vorhandene Konsolenfenster an.)
+
+======================================================================
+4. DATENBANK
+======================================================================
+Technik: SQLite über die Rust-Bibliothek rusqlite mit eingebautem SQLite
+("bundled") - keine separate Installation, steckt in der Programmdatei.
+Absturzsicherheit: WAL-Modus, für Journal-Schreibvorgänge synchronous=FULL.
+
+Zugriffsregel (neu 0.2): SQLite erlaubt nur einen Schreiber gleichzeitig.
+  - ALLE Schreibzugriffe laufen über genau einen Datenbank-Schreib-Thread.
+    Andere Threads (Scan, Hashen, Ausführung, KI) schicken ihm Aufträge
+    über einen Nachrichtenkanal; er bündelt sie zu Transaktionen.
+  - Lesezugriffe (z. B. Oberfläche, Statistiken) nutzen eigene
+    Verbindungen im WAL-Modus mit busy_timeout (z. B. 5 s).
+  - Aufträge, die zusammengehören (siehe 6.2), werden dem Schreib-Thread
+    als EIN Auftrag übergeben und in EINER Transaktion ausgeführt.
+
+Speicherort: Benutzer-Datenordner des Programms
+  Windows: %APPDATA%\Dateisortierer\   Linux: ~/.local/share/dateisortierer/
+  (wird nach [F15] immer vom Scan ausgeschlossen)
+Zusätzlich auf jedem bearbeiteten Laufwerk: Quarantäne-Manifest im
+Ordner _Quarantaene, damit es mit der USB-Platte "mitreist" [S2].
+
+Tabellen (vereinfacht):
+  laufwerke       id, kennung (Seriennr./UUID) [F20], dateisystem,
+                  bezeichnung, zuletzt_gesehen
+  scans           id, start, ende, status, quellordner, einstellungen
+  dateien         id, laufwerk_id, pfad (relativ zum Laufwerk), groesse,
+                  mtime, datei_id_im_scan [F17], attribute (z. B.
+                  Platzhalter [N18]), teilhash, vollhash, hash_verfahren,
+                  zuletzt_gesehen_scan, zustand
+  ki_ergebnisse   datei_id, stufe, modell, thema, sicherheit, zeitpunkt
+                  [F26]
+  laeufe          id, art (quarantaene | sortieren | ki_sortieren),
+                  start, ende, status, trockenlauf
+  aktionen        id, lauf_id, nr, art (umbenennen | kopieren |
+                  verschieben), quelle, ziel, hash, zustand
+                  (geplant -> begonnen -> kopiert -> geprueft ->
+                  abgeschlossen | zurueckgerollt | fehler), fehlertext
+                  [S3, S8]
+  einstellungen   schluessel, wert (Ausschlüsse, Themenliste, Modus ...)
+
+Duplikatgruppen werden nicht gespeichert, sondern per Abfrage über
+gleiche vollhash-Werte gebildet (immer aktuell, kein doppelter Bestand).
+
+Mengengerüst (Schätzung): ca. 300-500 Byte pro Datei -> 1 Mio. Dateien
+ca. 0,5 GB Datenbank. Keine feste Obergrenze [N11].
+
+======================================================================
+5. SCANNEN UND HASHEN [F1-F6, F15-F17, F20, N5]
+======================================================================
+5.1 Durchlauf
+  - Paralleler Verzeichnisdurchlauf; symbolische Links werden nicht
+    verfolgt [N4]; Ausschlüsse [F2, F15] werden vor dem Betreten eines
+    Ordners geprüft.
+  - Metadaten in Paketen (z. B. je 5.000 Dateien) per Transaktion in die
+    Datenbank. Fortsetzen nach Abbruch über Scan-Status [F4].
+  - Änderungserkennung [F5]: gleicher Pfad + Laufwerk, Größe und mtime
+    vergleichen, mit Toleranz für FAT32/exFAT (2 s / genau 1 h).
+  - Platzhalter-Dateien (Cloud) werden nur erfasst, nie gelesen [N18b].
+
+5.2 Duplikat-Pipeline (nur für Dateien, deren Größe mehrfach vorkommt)
+  Stufe A: Gruppieren nach Größe (reine Datenbankabfrage)
+  Stufe B: Teil-Hash = BLAKE3 über die ersten und letzten 64 KB
+  Stufe C: voller BLAKE3-Hash nur bei gleichem Teil-Hash
+  0-Byte-Dateien werden übersprungen [F16].
+  Hardlinks [F17]: Die endgültige Prüfung findet NICHT während des Scans
+  statt, sondern beim Erstellen des Plans (6.1) mit frisch gelesenen
+  Datei-IDs. So stammen alle verglichenen IDs aus demselben Moment, auch
+  wenn ein Scan unterbrochen und nach erneutem Anschließen fortgesetzt
+  wurde. (geändert 0.2)
+
+5.3 Lese-Strategie je Laufwerkstyp (wichtig für das Tempo)
+  - SSD: mehrere Lese-Threads parallel.
+  - Drehende Festplatte / USB-Festplatte: 1 Lese-Thread, Dateien in
+    Pfad-Reihenfolge -> verhindert Hin- und Herspringen des Lesekopfs,
+    das sonst den Durchsatz stark senkt.
+  - Erkennung des Typs über das Betriebssystem, notfalls Einstellung.
+  - Ziel: Durchsatz nahe der Laufwerksgeschwindigkeit [N5b].
+
+======================================================================
+6. PLAN UND AUSFÜHRUNG [L2, S1-S11]
+======================================================================
+6.1 Plan
+  Ein Plan ist eine Liste von Aktionen (Quelle, Ziel, Art, erwarteter
+  Hash). Beim Erzeugen werden geprüft:
+  - Namenskonflikte, gleicher Inhalt im Ziel -> "bereits vorhanden" [F13]
+  - Groß-/Kleinschreibung [N15c], Windows-Namensregeln [N15b]
+  - Hardlinks: Datei-IDs aller Kandidaten einer Duplikatgruppe werden
+    jetzt frisch gelesen; gleiche ID = Hardlink, kein Duplikat [F17]
+    (neu 0.2)
+  - Datei seit dem Scan verändert (Größe/mtime)? -> aus dem Plan nehmen
+    und melden (neu 0.2)
+  - Pfadlänge, Dateigröße (FAT32), freier Platz [S5, S10]
+  - nur lesbar eingehängte Laufwerke -> kein Plan, nur Bericht [N15a]
+  - Cloud-Ordner -> Warnung [N18a]; Ziel auf anderem Laufwerk -> Hinweis
+    [F21]
+  Trockenlauf = Plan anzeigen und als Bericht speichern.
+
+6.2 Ausführung mit Journal
+  Für jede Aktion:
+    1. Zustand "begonnen" ins Journal (Datenbank, sofort auf Platte)
+    2a. Gleiches Laufwerk: Umbenennen OHNE Überschreiben
+    2b. Anderes Laufwerk: Kopie in temporären Namen im Ziel
+        -> auf Platte schreiben erzwingen -> Hash der Kopie prüfen
+        -> in endgültigen Namen umbenennen (ohne Überschreiben)
+        -> Quelle löschen
+    3. Zustand "abgeschlossen" UND in derselben Datenbank-Transaktion
+       Pfad (und ggf. Laufwerk) der Datei in der Tabelle "dateien"
+       aktualisieren. Hash und KI-Ergebnisse hängen an der Datei-Zeile und
+       bleiben dadurch erhalten; der nächste Scan erkennt die Datei als
+       bekannt und unverändert [F5, F26]. (neu 0.2)
+  Beim Programmstart: offene Aktionen im Journal werden geprüft und je
+  nach Zustand fertiggestellt oder zurückgerollt [S8].
+  Laufwerk verschwunden -> Lauf pausiert, Fortsetzen nach Wiederanschluss
+  (Erkennung über Laufwerkskennung) [S9].
+
+6.3 "Ohne Überschreiben" technisch absichern (Fallstrick!) (geändert 0.2)
+  Problem: Unter Linux überschreibt das normale rename() ein vorhandenes
+  Ziel stillschweigend. Das Spezial-Flag RENAME_NOREPLACE wird von
+  mehreren Treibern (ntfs3, exfat, FUSE/ntfs-3g) laut Gemini-Review nicht
+  unterstützt. Harte Links als Ersatz scheiden aus (FAT32/exFAT kennen
+  keine).
+
+  Lösung für ALLE Dateisysteme und beide Betriebssysteme -
+  "Name reservieren, dann umbenennen":
+    1. Journal: Aktion "begonnen", Platzhalter geplant
+    2. Am Zielpfad eine leere Platzhalterdatei mit "nur neu anlegen"
+       (O_EXCL / create_new) erzeugen. Existiert der Name schon, schlägt
+       das sicher fehl -> Konfliktlösung nach F13, neuer Name.
+    3. Datei auf den eigenen Platzhalter umbenennen (ersetzt nur den
+       eigenen, leeren Platzhalter).
+    4. Journal: "abgeschlossen" (+ Datenbank-Update, 6.2)
+  Absturz zwischen 2 und 3: Das Journal kennt den Platzhalter; beim
+  nächsten Start wird er entfernt, wenn er noch leer ist.
+  Vorteil gegenüber "prüfen, dann umbenennen": Zwischen Prüfung und
+  Umbenennen kann kein anderes Programm denselben Namen belegen.
+  Windows: zusätzlich Umbenennen ohne Ersetzen-Flag, wo möglich.
+  Neue Dateien (Kopien) werden immer mit create_new angelegt.
+
+6.4 Quarantäne [S2, S7]
+  <Laufwerkswurzel>\_Quarantaene\<JJJJ-MM-TT_hhmm>\<Nr>_<Dateiname>
+  <Laufwerkswurzel> = Wurzel des Dateisystems, auf dem die Datei liegt:
+    Windows: z. B. E:\
+    Linux:   der Einhängepunkt, z. B. /media/<benutzer>/USB_Platte/
+             (für die Systemplatte z. B. /home/<benutzer>/ statt /, damit
+             keine Root-Rechte nötig sind)
+  So bleibt das Verschieben in die Quarantäne immer ein Umbenennen auf
+  demselben Laufwerk. (geändert 0.2)
+  plus manifest.jsonl (eine Zeile je Datei: Ursprungspfad, Hash, Zeit).
+  "Quarantäne leeren" nur über eigenen Befehl mit Bestätigung.
+
+6.5 Rückgängig [S4]
+  Läufe werden einzeln und in umgekehrter Reihenfolge zurückgedreht
+  (KI-Sortierung vor Sortierung). Vor dem Zurückdrehen wird geprüft, ob
+  die Datei noch unverändert am Zielort liegt.
+
+======================================================================
+7. PLATTFORM-SCHICHT [L5]
+======================================================================
+Funktion                      Windows                  Linux
+Laufwerkskennung [F20]        Volume-Seriennummer/GUID Dateisystem-UUID
+Datei-ID [F17]                Datei-Index (Handle)     Gerät + Inode
+Dateisystem-Typ [N12]         Volume-Informationen     /proc/self/mountinfo
+Nur lesbar? [N15a]            Volume-Flags             Mount-Optionen (ro)
+Cloud-Platzhalter [N18b]      Datei-Attribute          (nicht relevant)
+Cloud-Ordner [N18a]           bekannte Pfade/Registry  bekannte Pfade
+Lange Pfade [N3]              \\?\-Pfade               -
+Ohne Überschreiben [6.3]      MoveFileEx ohne Ersetzen renameat2 NOREPLACE
+SSD oder Festplatte [5.3]     Laufwerkseigenschaften   /sys/block/.../rotational
+Freier Platz [S5]             Volume-Informationen     statvfs
+Rust-Bibliotheken: windows-sys (Windows), rustix (Linux).
+
+======================================================================
+8. OBERFLÄCHE [N8, N9, N10, A2]
+======================================================================
+Bibliothek: egui (mit eframe) - Empfehlung.
+  + reines Rust, MIT/Apache 2.0, landet in der einen Datei
+  + zeichnet in Listen nur die sichtbaren Zeilen -> 500.000+ Einträge
+    flüssig (Pflichtkriterium A2)
+  + gut für datenlastige Werkzeuge (Tabellen, Fortschritt, Bäume)
+  - sieht nicht wie ein "typisches" Windows-Programm aus (eigener Stil)
+  Gegenkandidat iced: moderner Aufbau, aber große Listen aufwendiger.
+
+Ansichten:
+  1 Start          Quellen wählen, Ziel, Ausschlüsse, Laufwerksinfos
+  2 Scan           Fortschritt, Restzeit, Abbrechen/Fortsetzen [F3, F4]
+  3 Duplikate      Gruppen, Vorschaubild, Behalten-Auswahl, Platzgewinn
+  4 Sortieren      Plan-Vorschau als Baum "vorher -> nachher"
+  5 Ausführung     Fortschritt, Fehlerliste [S6]
+  6 KI             Frage nach dem Sortieren, Modus Schnell/Gründlich,
+                   Fortschritt, Ergebnisse mit Sicherheit [F24, F25, F30]
+  7 Quarantäne     Inhalt, Wiederherstellen, Leeren [S7]
+  8 Protokoll      Läufe, Rückgängig [S3, S4]
+  9 Einstellungen  Themenliste, Ausschlüsse, Modelle, Sprache
+  "Über"           Versionen, Lizenzen [N6 LIZENZEN.txt]
+
+Threads: Die Oberfläche startet Arbeiten als Hintergrund-Aufgaben und
+erhält Fortschritt über Nachrichtenkanäle. Jede Aufgabe hat ein
+Abbruch-Signal, das an sicheren Stellen geprüft wird (nie mitten in
+einer Dateiaktion).
+
+======================================================================
+9. KI-MODUL [F23-F31, N19]
+======================================================================
+9.1 Modellverwaltung
+  modelle/modelle.json beschreibt jede Datei: Name, Rolle (stufe2 |
+  stufe3_schnell | stufe3_gruendlich), Dateiname, Prüfsumme, Lizenz.
+  Beim Öffnen der KI-Ansicht: Dateien prüfen [F31]; fehlende Modi
+  ausblenden [F30]; freien Arbeitsspeicher messen -> Modus empfehlen.
+  Prüfsumme wird einmal berechnet und mit Größe/mtime zwischengespeichert,
+  damit nicht bei jedem Start 3-4 GB gelesen werden.
+
+9.2 Bilder einlesen (geändert 0.2)
+  JPEG, PNG, WebP, GIF, BMP, TIFF: reines Rust (Bibliothek "image").
+  HEIC/HEIF (iPhone) und RAW-Formate (Kameras): werden in Version 1 von
+  der KI ÜBERSPRUNGEN und im Bericht gemeldet (Entscheidung E2,
+  Auftraggeber 19.12.2026). Grund: Der nötige C-Decoder (libheif mit
+  weiteren Bibliotheken) wäre die größte Fehlerquelle beim Bauen.
+  Normales Sortieren funktioniert trotzdem: Das Aufnahmedatum wird auch
+  aus HEIC und TIFF-basierten RAW-Formaten in reinem Rust gelesen (z. B.
+  Bibliothek kamadak-exif). Prüfpunkt M4: welche Formate tatsächlich
+  klappen (besonders neuere RAW-Formate wie CR3).
+  Bilder werden für die KI verkleinert; bei Dokument-Fotos höhere
+  Auflösung (Lesbarkeit kleiner Schrift).
+
+9.3 Stufe 2 - SigLIP 2 über Candle
+  - Themenliste [F28] einmal in Text-Vektoren umrechnen (deutsch).
+  - Jedes Bild -> Bild-Vektor -> Ähnlichkeit zu jedem Thema.
+  - Bestes Thema mit Abstand über Schwelle -> "sicher"; sonst -> Stufe 3.
+  - Schwellwerte werden im Test festgelegt (KI_Modellanalyse Abschnitt 6).
+
+9.4 Stufe 3 - Qwen3.5 über llama.cpp
+  - Bild + feste Anweisung: "Ordne dieses Bild genau einem der folgenden
+    Themen zu: ..."
+  - Die Antwort wird über eine Grammatik (Funktion von llama.cpp) auf die
+    erlaubten Themennamen beschränkt -> das Modell kann nichts erfinden,
+    die Antwort ist immer auswertbar.
+  - Dokumente: Text auslesen (9.5), gekürzt an das Modell, gleiche
+    Themen-Grammatik.
+  - Risiko: Die Bildschnittstelle von llama.cpp (libmtmd) ist laut
+    Projekt noch in Entwicklung, Änderungen sind zu erwarten -> Version
+    der Bibliothek fest einfrieren, Aktualisierung nur bewusst.
+
+9.5 Dokumenttext [F27]
+  .docx/.odt: ZIP + XML lesen (reines Rust)   .xlsx/.ods: calamine
+  .pdf: reines Rust (z. B. lopdf/pdf-extract) + Plausibilitätsprüfung
+        (Anteil echter Wörter/Buchstaben). Unbrauchbar -> "_Unklar".
+        Absicherung (neu 0.2): PDF-Bibliotheken können bei kaputten
+        Dateien abstürzen oder hängen. Ein hängender Thread lässt sich in
+        Rust nicht abbrechen. Deshalb läuft das Auslesen in einem eigenen
+        Hilfsprozess (dieselbe Programmdatei, versteckter Befehl):
+          - nur die ersten Seiten (z. B. 5) lesen
+          - Zeitlimit je Datei (z. B. 10 s), danach Prozess beenden
+          - Absturz oder Zeitüberschreitung -> Datei nach "_Unklar",
+            Lauf geht weiter
+        Ein Hilfsprozess wird für viele PDFs wiederverwendet und nur bei
+        Problemen neu gestartet.
+  .txt/.md/.csv: direkt.
+
+9.6 Speicher [N19]
+  Immer nur ein Modell geladen. Modelldateien werden eingeblendet
+  (Memory-Mapping), nicht kopiert. Reihenfolge: alle Bilder Stufe 2
+  -> Modell entladen -> Stufe 3 für die unsicheren Dateien.
+
+9.7 A4 (eine Laufzeit statt zwei)
+  Bleibt Prüfauftrag für M7. Bis dahin: Candle für Stufe 2, llama.cpp für
+  Stufe 3. Beide hinter einer gemeinsamen Schnittstelle im Modul ki,
+  damit ein späterer Wechsel den Rest des Programms nicht berührt.
+
+======================================================================
+10. BAUEN UND AUSLIEFERN [N2, N6, N16]
+======================================================================
+- Zielsysteme: Windows 10/11 x64, Linux x64. (ARM nicht in Version 1.)
+- Gebaut wird jeweils auf dem Zielsystem (kein Quer-Kompilieren), am
+  besten automatisch (z. B. GitHub Actions) oder lokal.
+- Windows: C-Laufzeit fest eingebunden (keine fehlenden DLLs).
+- Linux: auf einer älteren Basis bauen (z. B. Ubuntu 22.04), damit die
+  Datei auch auf älteren und neueren Linux-Mint-Versionen startet.
+- llama.cpp und SQLite werden statisch eingebaut; Candle ist reines Rust.
+- Ergebnis je System: ZIP/tar.gz mit Programmdatei, modelle/,
+  LIZENZEN.txt [N6].
+- Kommandozeile unter Windows (neu 0.2): Weil die Programmdatei als
+  Fensterprogramm gebaut ist, wartet die Eingabeaufforderung nicht auf
+  ihr Ende; der Prompt erscheint sofort wieder. In Skripten daher
+  "start /wait dateisortierer.exe scan ..." verwenden. Steht in der
+  Anleitung [N17]. (Linux nicht betroffen.)
+- Hinweis: Ohne Code-Signatur zeigt Windows beim ersten Start eine
+  SmartScreen-Warnung ("Unbekannter Herausgeber"). Signatur kostet Geld;
+  für privaten Einsatz meist verzichtbar - in der Anleitung erklären
+  [N17].
+
+======================================================================
+11. TESTSTRATEGIE
+======================================================================
+- Modultests im Kern für jede Regel (Konflikte, Toleranzen, Namensregeln).
+- Integrationstests: Ein Hilfsprogramm erzeugt Testordner mit Duplikaten,
+  gleichnamigen Dateien, Umlauten, langen Pfaden, Hardlinks, 0-Byte-
+  Dateien, Symlinks.
+- Absturztests für das Journal: Ausführung wird nach jedem einzelnen
+  Zwischenschritt künstlich abgebrochen; danach muss die Wiederherstellung
+  einen sauberen Zustand ohne Datenverlust ergeben [S8].
+- Handtests nach Matrix [N16]: Windows 11 / Linux Mint x NTFS / exFAT /
+  FAT32 / ext4 x intern / USB, inkl. Kabel ziehen [S9].
+- KI: Testsatz und Messungen nach KI_Modellanalyse Abschnitt 6.
+- Alle automatischen Tests mit einem Befehl startbar (cargo test) [N17].
+
+======================================================================
+12. MEILENSTEINE (Version 1 inkl. KI)
+======================================================================
+M1  Kern: Scan + Duplikatbericht (Kommandozeile, nur lesen)
+M2  Datenbank, Fortsetzen, inkrementeller Scan
+M3  Plan, Journal, Quarantäne, sicheres Verschieben, Absturztests
+M4  Sortieren nach Typ und Datum (inkl. EXIF), Konfliktlösung
+M5  Oberfläche für M1-M4
+M6  KI: Modellverwaltung, Stufe 2, Stufe 3, Dokumenttext, KI-Ansicht
+M7  Auslieferung Windows + Linux, Anleitung, Handtests nach Matrix
+(Hinweis: KI jetzt M6, weil sie zu Version 1 gehört; Auslieferung als
+letzter Schritt M7.)
+
+======================================================================
+13. OFFENE ENTSCHEIDUNGEN UND RISIKEN
+======================================================================
+Entscheidungen:
+E1  Oberfläche egui (Empfehlung) oder iced.
+E2  ENTSCHIEDEN 19.12.2026: HEIC/RAW werden bei der KI übersprungen
+    (siehe 9.2).
+E3  Teil-Hash-Größe 2 x 64 KB (Vorschlag, im Test messen).
+E4  Rust-Anbindung an llama.cpp: konkrete Bibliothek in M6 auswählen.
+
+Risiken:
+R1  Umbenennen ohne Überschreiben: durch "Name reservieren, dann
+    umbenennen" (6.3) gelöst; trotzdem in M3 auf allen Dateisystemen der
+    Testmatrix prüfen.
+R2  llama.cpp-Bildschnittstelle ändert sich häufig (9.4).
+R3  Virenscanner/SmartScreen bei unsignierter Programmdatei (10.).
+R4  KI-Tempo auf schwachen CPUs schlechter als geschätzt -> Modus
+    "Schnell" als Rückfallebene.
+R5  Sehr große Datenbanken (mehrere Mio. Dateien) -> Indizes und
+    Paketgrößen in M2 messen.
+R6  Kaputte PDFs -> Hilfsprozess mit Zeitlimit (9.5). (neu 0.2)
+
+Bewusst NICHT übernommen aus dem Gemini-Review:
+- Zusammenlegen von Sortieren und KI-Sortierung: Der zweistufige Ablauf
+  ist Entscheidung des Auftraggebers [F24].
+- "Prüfen, dann umbenennen" als Linux-Ersatzweg: ersetzt durch die
+  sicherere Platzhalter-Lösung (6.3).
+
+======================================================================
+ÄNDERUNGSVERLAUF
+======================================================================
+0.1  19.12.2026  Erster Entwurf (Claude)
+0.2  19.12.2026  Gemini-Review eingearbeitet: Datenbank-Update beim
+                 Verschieben, ein Schreib-Thread, Platzhalter-Lösung,
+                 Hardlink-Prüfung beim Planen, Laufwerkswurzel unter Linux,
+                 HEIC/RAW (E2), PDF-Hilfsprozess, Windows-Kommandozeile

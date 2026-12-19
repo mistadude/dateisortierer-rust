@@ -1,0 +1,132 @@
+//! Datentypen, die zwischen Kern und Oberfläche ausgetauscht werden.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+/// Einstellungen für einen Durchlauf.
+#[derive(Debug, Clone, Default)]
+pub struct ScanOptionen {
+    /// Ordner, die durchsucht werden sollen [F1].
+    pub quellen: Vec<PathBuf>,
+    /// Zusätzliche Ordner, die übersprungen werden sollen [F2].
+    pub ausschluss_ordner: Vec<PathBuf>,
+    /// Leere Dateien (0 Byte) als Duplikate behandeln? Standard: nein [F16].
+    pub leere_dateien_einbeziehen: bool,
+}
+
+/// Eine erfasste Datei.
+#[derive(Debug, Clone)]
+pub struct Datei {
+    pub pfad: PathBuf,
+    pub groesse: u64,
+    pub geaendert: Option<SystemTime>,
+}
+
+/// Ein physisch eigenständiges Exemplar innerhalb einer Duplikatgruppe.
+/// Weitere Pfade, die per Hardlink auf DIESELBE Datei zeigen, stehen in
+/// `hardlinks` – sie sind keine Duplikate und sparen keinen Platz [F17].
+#[derive(Debug, Clone)]
+pub struct Exemplar {
+    pub datei: Datei,
+    pub hardlinks: Vec<PathBuf>,
+}
+
+/// Eine Gruppe inhaltsgleicher Dateien [F6].
+#[derive(Debug, Clone)]
+pub struct Gruppe {
+    /// BLAKE3-Hash des Inhalts als Hex-Text.
+    pub hash: String,
+    pub groesse: u64,
+    pub exemplare: Vec<Exemplar>,
+}
+
+impl Gruppe {
+    /// Speicherplatz, der frei würde, wenn nur ein Exemplar bliebe [F8].
+    pub fn platzgewinn(&self) -> u64 {
+        self.groesse * (self.exemplare.len().saturating_sub(1)) as u64
+    }
+}
+
+/// Dateien, die bewusst nicht geprüft wurden.
+#[derive(Debug, Clone, Default)]
+pub struct Uebersprungen {
+    /// Leere Dateien (0 Byte) [F16].
+    pub leere_dateien: u64,
+    /// Cloud-Dateien "nur online verfügbar" – werden nie gelesen [N18b].
+    pub cloud_platzhalter: u64,
+    /// Symbolische Links / Verknüpfungen – werden nicht verfolgt [N4].
+    pub verknuepfungen: u64,
+    /// Ausgeschlossene Ordner (System, Papierkorb, eigene Ordner) [F2, F15].
+    pub ausgeschlossene_ordner: u64,
+    /// Sonstiges (z. B. Gerätedateien unter Linux).
+    pub sonstige: u64,
+}
+
+/// Ein Problem mit einer einzelnen Datei – führt nie zum Abbruch [S6].
+#[derive(Debug, Clone)]
+pub struct Fehler {
+    pub pfad: PathBuf,
+    pub meldung: String,
+}
+
+/// Ergebnis eines Durchlaufs.
+#[derive(Debug, Clone)]
+pub struct Ergebnis {
+    pub quellen: Vec<PathBuf>,
+    pub dateien_gesamt: u64,
+    pub bytes_gesamt: u64,
+    /// Duplikatgruppen, sortiert nach Platzgewinn (größter zuerst).
+    pub gruppen: Vec<Gruppe>,
+    /// Gruppen von Pfaden, die per Hardlink auf dieselbe Datei zeigen [F17].
+    pub hardlink_gruppen: Vec<Vec<PathBuf>>,
+    pub uebersprungen: Uebersprungen,
+    pub fehler: Vec<Fehler>,
+    pub dauer: Duration,
+    pub zeitpunkt: chrono::DateTime<chrono::Local>,
+}
+
+impl Ergebnis {
+    pub fn platzgewinn_gesamt(&self) -> u64 {
+        self.gruppen.iter().map(Gruppe::platzgewinn).sum()
+    }
+    pub fn duplikat_dateien(&self) -> u64 {
+        self.gruppen.iter().map(|g| g.exemplare.len() as u64).sum()
+    }
+}
+
+/// Phasen eines Durchlaufs, für die Fortschrittsanzeige [F3].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Erfassen,
+    TeilHash,
+    VollHash,
+    Hardlinks,
+}
+
+impl Phase {
+    pub fn text(self) -> &'static str {
+        match self {
+            Phase::Erfassen => "Dateien erfassen",
+            Phase::TeilHash => "Schnellvergleich (Anfang und Ende der Dateien)",
+            Phase::VollHash => "Vollständiger Inhaltsvergleich",
+            Phase::Hardlinks => "Hardlinks prüfen",
+        }
+    }
+}
+
+/// Fortschrittsmeldung an die Oberfläche [F3].
+#[derive(Debug, Clone)]
+pub struct Fortschritt {
+    pub phase: Phase,
+    /// Bisher erfasste Dateien (Phase Erfassen) bzw. bearbeitete Dateien.
+    pub dateien_erledigt: u64,
+    /// Gesamtzahl in dieser Phase (0 = noch unbekannt, beim Erfassen).
+    pub dateien_gesamt: u64,
+    pub bytes_erledigt: u64,
+    pub bytes_gesamt: u64,
+    pub aktuell: Option<PathBuf>,
+}
+
+/// Der Nutzer hat den Vorgang abgebrochen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Abgebrochen;

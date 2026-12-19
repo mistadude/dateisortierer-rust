@@ -1,0 +1,438 @@
+PROJEKT: Dateisortierer mit Duplikaterkennung
+Stand: 19.12.2026 | Version der Anforderungen: 1.0 (FREIGEGEBEN)
+Änderungen ab jetzt nur mit Eintrag im Entscheidungsprotokoll und neuer
+Versionsnummer (1.1, 1.2 ...).
+Prioritäten: [M] = Muss (Version 1), [S] = Soll (später), [K] = Kann
+Kennzeichnung: (neu 0.x) = in Version 0.x hinzugekommen,
+               (geändert 0.x) = in Version 0.x angepasst
+Regel: Nummern werden nie neu vergeben, damit Verweise gültig bleiben.
+
+=== 1. ZIEL ===
+Ein lokales Programm mit grafischer Oberfläche, das Dateien auf internen
+und per USB angeschlossenen Festplatten (bis 10 TB) erfasst, Duplikate
+zuverlässig erkennt und Dateien nach Regeln sortiert, ohne dass dabei
+Daten verloren gehen.
+
+=== 2. FUNKTIONALE ANFORDERUNGEN ===
+
+--- Scannen ---
+F1  [M] Einen oder mehrere Ordner rekursiv durchsuchen.
+F2  [M] Ordner/Dateimuster ausschließen können. System- und Programmordner
+        (z. B. C:\Windows, /proc, /sys, Papierkorb) sind standardmäßig
+        ausgeschlossen. (geändert 0.2)
+F3  [M] Fortschritt anzeigen (Anzahl Dateien, Datenmenge, aktuelle Datei,
+        geschätzte Restzeit). (geändert 0.2)
+F4  [M] Scan unterbrechen und später fortsetzen können.
+        (geändert 0.2: S -> M, weil ein Scan von 10 TB über USB Stunden dauert)
+F5  [M] Ergebnisse in einer lokalen Datenbank speichern, damit ein erneuter
+        Scan nur geänderte Dateien neu prüft. (geändert 0.2: S -> M)
+        Eine Datei (gleicher Pfad auf gleichem Laufwerk, F20) gilt als
+        geändert, wenn sich Größe oder Änderungsdatum unterscheiden.
+        (geändert 0.5)
+        Die Datei-ID (Inode bzw. Windows-Datei-Index) ist KEIN Kriterium
+        für Änderungen, weil sie je nach Dateisystem und Treiber beim
+        erneuten Einhängen wechseln kann (z. B. FAT/exFAT unter Linux). Sie
+        wird nur innerhalb eines Scans zur Hardlink-Erkennung genutzt (F17).
+        Toleranz auf FAT32/exFAT: Weicht das Änderungsdatum um höchstens
+        2 Sekunden oder um genau 1 Stunde (Sommer-/Winterzeit) ab und ist
+        die Größe gleich, gilt die Datei als unverändert. (neu 0.5)
+        Zusätzlich gibt es eine optionale "Tiefenprüfung", die alle Dateien
+        unabhängig davon neu hasht (für Programme, die Dateien ändern, ohne
+        das Datum anzupassen).
+F15 [M] Selbstausschluss: Zielordner, Quarantäne-Ordner und die Datenordner
+        des Programms werden immer automatisch vom Scan ausgeschlossen. (neu 0.2)
+F20 [M] Laufwerke werden über ihre eindeutige Kennung (Volume-Seriennummer
+        bzw. UUID) erkannt, nicht über Laufwerksbuchstabe oder Einhängepunkt.
+        So werden gespeicherte Scans einer USB-Festplatte auch dann richtig
+        zugeordnet, wenn sie beim nächsten Mal E: statt F: heißt. (neu 0.2)
+
+--- Duplikaterkennung ---
+F6  [M] Exakte Duplikate über den Inhalt erkennen (Größe -> Teil-Hash ->
+        voller Hash), unabhängig vom Dateinamen.
+F7  [M] Duplikatgruppen als Bericht ausgeben (Oberfläche + Datei, z. B.
+        CSV/HTML).
+F8  [M] Angeben, wie viel Speicherplatz durch Bereinigung frei würde.
+        Hardlinks werden dabei nicht mitgezählt (siehe F17). (geändert 0.2)
+F9  [S] Regeln, welches Exemplar behalten wird (ältestes, kürzester Pfad,
+        bestimmter Ordner bevorzugt). Regeln werden in einer festgelegten
+        Reihenfolge angewendet. Letzte Regel bei Gleichstand ist immer:
+        alphabetisch erster vollständiger Pfad. So ist das Ergebnis immer
+        eindeutig und wiederholbar. (geändert 0.2)
+        Beim Vergleich "älteste Datei" gelten Zeiten mit höchstens
+        2 Sekunden Abstand als gleich alt (Rundung bei FAT/exFAT). (neu 0.5)
+F10 [K] Ähnliche Bilder erkennen (z. B. gleiche Fotos in anderer Größe).
+F16 [M] Leere Dateien (0 Byte) werden standardmäßig nicht als Duplikate
+        behandelt. Option zum Einbeziehen vorhanden. (neu 0.2)
+F17 [M] Hardlinks erkennen: Mehrere Pfade, die auf dieselbe physische Datei
+        zeigen, gelten nicht als Duplikate, werden nicht in Quarantäne
+        verschoben und im Bericht gesondert ausgewiesen. (neu 0.2)
+
+--- Sortieren ---
+F11 [M] Dateien nach Regeln in Zielordner verschieben oder kopieren:
+        nach Dateityp und nach Datum (Jahr/Monat). (geändert 0.2)
+        Standard ist Verschieben. Kopieren ist als Option wählbar; bereits
+        einsortierte Dateien werden dabei in der Datenbank markiert und bei
+        einem weiteren Durchlauf nicht erneut kopiert (siehe auch F13).
+        (geändert 0.5)
+        Standard-Zielstruktur: <Ziel>\<Kategorie>\<JJJJ>\<MM>\
+        Beispiel: Ziel\Fotos\2024\03\  (geändert 0.4)
+        Der Zielordner ist frei wählbar und liegt standardmäßig auf
+        demselben Laufwerk wie die Quelle, z. B. E:\Sortiert\ bei einer
+        USB-Festplatte E:. (geändert 0.4) Vorgeschlagene Kategorien:
+        Fotos, Videos, Musik, Dokumente, Archive, Sonstiges
+        (Zuordnung über Dateiendung, anpassbar über F12).
+        "Datum" bedeutet in dieser Reihenfolge:
+          1. Aufnahmedatum aus Metadaten (EXIF bei Fotos), falls F14 umgesetzt
+          2. Änderungsdatum der Datei
+        Das Erstellungsdatum wird NICHT verwendet: es wird beim Kopieren oft
+        auf "heute" gesetzt und ist unter Linux nicht zuverlässig verfügbar.
+F12 [S] Eigene Regeln per Konfigurationsdatei definieren.
+F13 [M] Namenskonflikte im Ziel automatisch lösen, z. B. "Rechnung (2).pdf".
+        Es wird niemals eine vorhandene Datei überschrieben.
+        (geändert 0.2: S -> M, weil Sortieren ohne diese Regel Daten gefährdet)
+        Liegt im Ziel bereits eine Datei mit gleichem Namen UND gleichem
+        Inhalt (gleicher Hash), wird nicht nummeriert: Die Datei gilt als
+        "bereits vorhanden" und wird als Duplikat gemeldet. Nummeriert wird
+        nur bei gleichem Namen und unterschiedlichem Inhalt. (neu 0.5)
+F14 [K] Fotos nach Aufnahmedatum aus EXIF-Daten sortieren. Fotos ohne
+        EXIF-Datum (z. B. Screenshots, Messenger-Bilder) fallen auf das
+        Änderungsdatum zurück, wahlweise in einen Ordner
+        "_Datum_unbekannt". (geändert 0.2)
+F18 [M] Arbeitsablauf in getrennten Schritten, jeweils mit Vorschau: (neu 0.2)
+          1. Scannen
+          2. Duplikate prüfen und entscheiden (Quarantäne)
+          3. Sortieren der verbleibenden Dateien
+        Dateien, die in Schritt 2 in Quarantäne gehen, werden in Schritt 3
+        nicht mehr sortiert.
+F19 [S] Nach dem Sortieren leere Quellordner optional entfernen.
+        Standard: Ordner bleiben stehen. Entfernt werden nur Ordner, die
+        wirklich leer sind (auch keine versteckten Dateien). (neu 0.2)
+        Ausnahme: Ein Ordner, der nur noch automatisch erzeugte
+        Systemdateien enthält (Thumbs.db, desktop.ini, .DS_Store), gilt als
+        leer; diese Dateien werden mit entfernt. Enthält ein Ordner noch
+        Verknüpfungen oder symbolische Links (auch defekte), bleibt er
+        stehen und wird im Bericht aufgeführt. (geändert 0.5)
+F21 [M] Liegt der gewählte Zielordner auf einem anderen Laufwerk als die
+        Quelle, weist das Programm vorher darauf hin (langsamer, braucht
+        freien Platz am Ziel, siehe S5 und S8). Normalfall ist Sortieren
+        innerhalb desselben Laufwerks. (neu 0.3)
+F22 [M] Liegen die gewählten Quellordner auf mehreren Laufwerken, bekommt
+        standardmäßig jedes Laufwerk seinen eigenen Ziel- und
+        Quarantäne-Ordner auf demselben Laufwerk (z. B. C:\Sortiert\ und
+        E:\Sortiert\). Wahlweise kann ein gemeinsames Ziel gewählt werden;
+        dann gilt der Hinweis aus F21. Die Duplikaterkennung arbeitet
+        trotzdem über alle Laufwerke hinweg. (neu 0.5)
+
+--- Inhaltserkennung mit lokaler KI (Version 1) --- (geändert 0.9)
+F23 [M] Die KI-Inhaltserkennung ist Teil von Version 1, aber optional und
+        in der Oberfläche ein-/ausschaltbar. Ohne KI (oder ohne
+        Modelldateien, F31) funktioniert das Programm vollständig.
+        (geändert 0.9: S -> M)
+F24 [M] Ablauf: (geändert 0.7; 0.9: S -> M)
+          Stufe 1 - Normales Sortieren ohne KI (F11, F18), vollständig
+                    abgeschlossen.
+          Danach fragt das Programm: "Sollen die Dateien jetzt zusätzlich
+          mit der lokalen KI analysiert und nach Themen sortiert werden?"
+          Bei "Ja":
+          Stufe 2 - Schnelle KI-Einteilung aller Bilder nach Themen
+                    (Bildklassifikation, z. B. Screenshot, Dokument-Scan,
+                    Landschaft, Personen, Essen).
+          Stufe 3 - Genaue Analyse mit lokalem Bild-Sprachmodell (LLM) für
+                    Bilder, die Stufe 2 nicht sicher zuordnen konnte, und
+                    für Dokumente (Textinhalt, F27).
+          Vorschau -> Bestätigung -> Ausführung (S1). Stufe 2 und 3 sind
+          unterbrechbar und fortsetzbar (wie F4). Die Frage kann auch
+          später über das Menü erneut gestartet werden.
+          Die Dateien werden dabei bewusst zweimal verschoben (erst
+          Sortieren, dann KI-Sortierung). Auf demselben Laufwerk ist das
+          nur ein Umbenennen. Beide Läufe stehen getrennt im Journal und
+          werden in umgekehrter Reihenfolge rückgängig gemacht (S4).
+          (geändert 0.9)
+F25 [M] KI-Ergebnisse sind nur Vorschläge: Sie werden mit einer
+        Sicherheitsangabe angezeigt und erst nach Bestätigung umgesetzt
+        (S1). Unsichere Ergebnisse landen in "_Unklar" bzw. bleiben, wo
+        sie sind.
+F26 [M] KI-Ergebnisse werden in der Datenbank gespeichert. Jede Datei wird
+        nur einmal analysiert, solange sie sich nicht ändert (F5).
+F27 [M] Dokumente: Für die Einordnung wird zuerst der vorhandene Text
+        gelesen (PDF, Office-Dateien). Ist der ausgelesene Text unbrauchbar
+        (z. B. Zeichensalat bei PDFs), kommt das Dokument nach "_Unklar".
+        (geändert 0.9) Texterkennung (OCR) für gescannte Dokumente: [K].
+F28 [M] Themen-Sortierung: Das Thema wird als Ebene unter der Kategorie
+        eingefügt, damit Zusammengehöriges zusammenliegt: (geändert 0.7)
+          Ziel\Fotos\<Thema>\<JJJJ>\<MM>\   z. B. Ziel\Fotos\Urlaub\2024\07\
+          Ziel\Dokumente\<Thema>\<JJJJ>\    z. B. Ziel\Dokumente\Rechnungen\2024\
+        Die Themenliste ist vorgegeben und in der Oberfläche anpassbar.
+        Vorschlag Fotos: Urlaub/Reisen, Personen/Familie, Feiern, Natur/
+        Landschaft, Tiere, Essen, Screenshots, Dokument-Fotos, Sonstiges.
+        Vorschlag Dokumente: Rechnungen, Verträge, Behörden, Bank/
+        Versicherung, Arbeit/Bewerbung, Anleitungen, Sonstiges.
+        Andere Dateiarten (Videos, Musik, Archive): Themen nur, soweit aus
+        Namen und Metadaten ableitbar (z. B. Musik nach Interpret aus Tags).
+F29 (verworfen 0.8) Urlaubserkennung über GPS/Datum. Grund: Bedienung
+        soll einfach bleiben. Urlaubsfotos erkennt nur die KI (F28).
+F30 [M] Modus der genauen Analyse (Stufe 3) wählbar: (neu 0.9)
+          "Schnell"    - kleines Bild-Sprachmodell
+          "Gründlich"  - größeres, genaueres Bild-Sprachmodell
+        Angeboten wird nur, was im Modellordner vorhanden ist (N6). Das
+        Programm empfiehlt anhand des Arbeitsspeichers einen Modus.
+        Modelle: siehe KI_Modellanalyse.
+F31 [M] Fehlen Modelldateien oder sind sie beschädigt (Prüfung über
+        Prüfsumme), meldet das Programm das verständlich und schaltet nur
+        die betroffene KI-Funktion ab. Alles andere funktioniert weiter.
+        (neu 0.9)
+
+=== 3. SICHERHEIT DER DATEIEN ===
+S1  [M] Standardmodus ist Trockenlauf: zeigt nur, was passieren würde.
+S2  [M] Nie direkt endgültig löschen. Duplikate werden in einen
+        Quarantäne-Ordner auf demselben Laufwerk verschoben. (geändert 0.5)
+        Die Quarantäne hat eine flache, kurze Struktur, damit Pfade nicht
+        zu lang werden (siehe S10, N3):
+          <Laufwerk>\_Quarantaene\<Datum des Laufs>\<Nr>_<Dateiname>
+        Die laufende Nummer verhindert, dass gleichnamige Dateien sich
+        überschreiben. Eine Manifest-Datei hält für jede Datei den
+        vollständigen Ursprungspfad und den Hash fest; daraus kann jede
+        Datei wiederhergestellt werden (S4). (geändert 0.5)
+S3  [M] Jede Aktion wird protokolliert (Quelle, Ziel, Zeitpunkt, Hash).
+S4  [S] Aktionen anhand des Protokolls rückgängig machen können. Mehrere
+        Läufe (z. B. Sortieren, danach KI-Sortierung) werden in umgekehrter
+        Reihenfolge rückgängig gemacht. (geändert 0.9)
+S5  [M] Vor dem Verschieben prüfen, ob genug Platz am Ziel ist.
+S6  [M] Fehler bei einzelnen Dateien (keine Rechte, Datei gesperrt)
+        führen nicht zum Abbruch, sondern werden gemeldet.
+S7  [M] Quarantäne wird nur per ausdrücklichem Befehl "Quarantäne leeren"
+        mit Bestätigung geleert. Vorher werden Anzahl, Größe und Alter der
+        Einträge angezeigt. Kein automatisches Löschen nach X Tagen. (neu 0.2)
+S8  [M] Absturzsicheres Verschieben: (neu 0.2)
+        - gleiches Laufwerk: Umbenennen (kein Kopieren nötig)
+        - anderes Laufwerk: kopieren -> Hash der Kopie prüfen -> erst dann
+          Quelle löschen
+        Vor jeder Aktion wird die Absicht in ein Journal geschrieben. Nach
+        einem Absturz, Stromausfall oder gezogenem USB-Kabel erkennt das
+        Programm beim nächsten Start unvollständige Aktionen und bringt sie
+        sicher zu Ende oder rollt sie zurück.
+S9  [M] Wird ein Laufwerk während eines Vorgangs getrennt, erkennt das
+        Programm das, hält den Vorgang an und kann nach dem erneuten
+        Anschließen fortsetzen. (neu 0.2)
+S10 [M] Vor dem Schreiben prüft das Programm Grenzen des Ziel-Dateisystems:
+        max. Dateigröße (FAT32: 4 GB), zulässige Dateinamen, maximale
+        Pfadlänge. Betroffene Dateien werden gemeldet, nicht verändert.
+        (neu 0.2)
+        Die Namensregeln stehen an einer Stelle: N15b. (geändert 0.5)
+S11 [M] Scannen und Duplikatsuche sind rein lesend. Dateien werden nur in
+        den Schritten verändert, die der Nutzer ausdrücklich bestätigt. (neu 0.2)
+
+=== 4. NICHT-FUNKTIONALE ANFORDERUNGEN ===
+N1  [M] Läuft vollständig offline.
+N2  [M] Läuft unter Windows 10/11 und gängigen Linux-Distributionen.
+N3  [M] Korrekter Umgang mit Sonderzeichen/Umlauten, langen Pfaden (unter
+        Windows auch über 260 Zeichen), Groß-/Kleinschreibung und
+        unterschiedlichen Pfadtrennern. (geändert 0.2)
+N4  [M] Symbolische Links/Verknüpfungen werden nicht verfolgt bzw. nicht
+        doppelt gezählt und erzeugen keine Endlosschleifen. Hardlinks: F17.
+N5  [S] Leistung (vorläufige Zielwerte, nach dem Prototyp bestätigen):
+        (geändert 0.2)
+        a) Erfassen von 500.000 Dateien (ohne Hashen) auf interner SSD:
+           unter 5 Minuten.
+        b) Hashen: Durchsatz mindestens 80 % der Lesegeschwindigkeit des
+           Laufwerks (das Laufwerk ist der Engpass, nicht das Programm).
+        c) Erneuter Scan ohne Änderungen, 500.000 Dateien: unter 2 Minuten.
+N6  [M] Auslieferung als portabler Programmordner je Betriebssystem,
+        ohne Installation und ohne zusätzlich installierte Programmier-
+        sprachen oder Laufzeitumgebungen: (geändert 0.9, Variante B)
+          <Programmordner>\
+            Dateisortierer.exe   (Linux: dateisortierer) - EINE ausführbare
+                                 Datei mit Oberfläche und KI-Engine
+            modelle\             - KI-Modelldateien (F30)
+            LIZENZEN.txt         - Lizenzhinweise aller Bestandteile
+        Verteilt als ZIP (Windows) bzw. tar.gz (Linux): entpacken, starten.
+        Die Programmdatei selbst soll klein bleiben (Ziel unter 50 MB), damit
+        Updates klein sind und die 4-GB-Grenze für Programmdateien unter
+        Windows keine Rolle spielt. Modelle können einzeln ergänzt,
+        ausgetauscht oder gelöscht werden.
+        Die Programmdatei entpackt beim Start nichts in temporäre Ordner.
+        Das Programm läuft von der Systemfestplatte; FAT32-Laufwerke sind
+        nur Ziel/Quelle beim Sortieren.
+N19 [M] KI-Hardware: Die KI muss auf Laptops mit 8 GB Arbeitsspeicher und
+        ohne Grafikkarte laufen. Eine vorhandene Grafikkarte darf genutzt
+        werden. Bei weniger freiem Speicher weist das Programm darauf hin.
+        Modellauswahl: siehe KI_Modellanalyse. (neu 0.7)
+        Modelle werden direkt aus der Datei in den Speicher eingeblendet
+        (nicht komplett kopiert). Stufe 2 und Stufe 3 laufen nie
+        gleichzeitig: das eine Modell wird entladen, bevor das andere
+        geladen wird. (geändert 0.9: S -> M)
+N7  [M] Bedienung per Kommandozeile.
+N8  [M] Grafische Oberfläche. (geändert 0.2: K -> M)
+N9  [M] Bedienung und Meldungen auf Deutsch.
+N10 [M] Die Oberfläche bleibt während langer Vorgänge bedienbar; jeder
+        Vorgang kann jederzeit sicher abgebrochen werden. (neu 0.2)
+N11 [M] Der Arbeitsspeicherbedarf wächst nicht mit der Dateianzahl
+        unbegrenzt: Daten liegen in der lokalen Datenbank, nicht komplett
+        im Arbeitsspeicher. Keine feste Obergrenze für die Dateianzahl. (neu 0.2)
+N12 [M] Unterstützte Dateisysteme: NTFS, exFAT, FAT32, ext4. Besonderheiten
+        werden berücksichtigt (z. B. FAT/exFAT speichern Zeiten nur in
+        2-Sekunden-Schritten bzw. ohne Zeitzone, kennen keine Hardlinks). (neu 0.2)
+        NTFS ist für interne UND externe USB-Festplatten gleichwertig
+        vorgesehen, unter Windows und unter Linux. (geändert 0.3)
+N13 [M] Hash-Verfahren: schnell und kollisionssicher (Vorschlag: BLAKE3).
+        Der Name des Verfahrens wird in der Datenbank mitgespeichert, damit
+        es später gewechselt werden kann. (neu 0.2)
+N14 [M] Kern-Logik, Kommandozeile und Oberfläche sind getrennt, damit die
+        Logik ohne Oberfläche getestet werden kann. (neu 0.2)
+N15 [M] NTFS-Festplatten (intern und per USB), besonders unter Linux: (neu 0.3)
+        a) Nur lesbar eingehängt: NTFS-Laufwerke werden unter Linux oft nur
+           lesbar eingebunden, z. B. wenn Windows-Schnellstart/Ruhezustand
+           aktiv war oder die Platte nicht sicher entfernt wurde. Das
+           Programm erkennt das, erklärt Ursache und Abhilfe verständlich
+           und erlaubt dann nur Scan und Bericht, keine Aktionen.
+        b) Windows-Namensregeln: keine Zeichen \ / : * ? " < > | und keine
+           reservierten Namen (CON, PRN, AUX, NUL, COM1 ...) in neu
+           erzeugten Namen, auch unter Linux. Bereits vorhandene Dateien
+           mit solchen Namen werden gemeldet.
+        c) Groß-/Kleinschreibung: Namen, die sich nur darin unterscheiden
+           (Foto.jpg / foto.jpg), gelten beim Sortieren als Namenskonflikt
+           und werden nach F13 gelöst.
+        d) Hardlinks werden auf NTFS unter beiden Systemen erkannt (F17).
+           Die Datei-ID wird dafür nur innerhalb eines Scans verglichen,
+           nicht zwischen zwei Scans (siehe F5). Liefert ein Linux-Treiber
+           keine verlässliche ID, werden Hardlinks auf diesem Laufwerk als
+           "nicht prüfbar" gemeldet und solche Dateien nicht in Quarantäne
+           verschoben. (geändert 0.5)
+        e) Alternative Datenströme (z. B. Download-Kennzeichnung von
+           Windows) zählen nicht zum Duplikatvergleich. Beim Umbenennen auf
+           demselben Laufwerk bleiben sie erhalten.
+N16 [M] Testsysteme: Windows 11 und Linux Mint (aktuelle Version), jeweils
+        mit interner Festplatte und USB-Festplatten in NTFS und exFAT. (neu 0.3)
+N17 [M] Dokumentation für Einsteiger bis Fortgeschrittene: (neu 0.3)
+        Schritt-für-Schritt-Anleitung für Installation und Start auf
+        beiden Systemen, deutsche Bedienungsanleitung, verständlich
+        kommentierter Code und Tests, die sich mit einem Befehl starten
+        lassen.
+N18 [M] Cloud-synchronisierte Ordner (OneDrive, Dropbox, Google Drive) unter
+        Windows: (neu 0.4)
+        a) Liegen Zielordner oder Quarantäne in einem solchen Ordner, weist
+           das Programm vorher darauf hin, dass dadurch Uploads entstehen
+           können. Der Nutzer entscheidet, ob er fortfährt oder ein anderes
+           Ziel wählt. Das Programm blockiert nichts.
+        b) Platzhalter-Dateien ("nur online verfügbar") werden nicht gelesen,
+           nicht gehasht und nicht verschoben, sondern im Bericht gesondert
+           aufgeführt. Grund: Schon das Lesen würde einen Download auslösen
+           (Widerspruch zu N1/X1, kann die Festplatte füllen).
+        Die eigentliche Synchronisation bleibt Aufgabe des Cloud-Programms
+        (siehe X1).
+        Bekannte Einschränkung: Platzhalter werden zuverlässig über
+        Dateiattribute erkannt (b). Cloud-Ordner selbst (a) werden über
+        bekannte Speicherorte und Einstellungen erkannt; bei frei gewählten
+        Pfaden (z. B. Dropbox, Google Drive) kann die Warnung ausbleiben.
+        (neu 0.5)
+
+=== 5. AUSDRÜCKLICH NICHT IM UMFANG ===
+X1  Keine Cloud-Synchronisation, kein Netzwerkzugriff. Das Programm steuert
+    keine Cloud-Programme (z. B. Synchronisation pausieren); es erkennt
+    synchronisierte Ordner nur und warnt (N18). (geändert 0.4)
+X2  Kein Bearbeiten von Dateiinhalten.
+X3  Keine Bearbeitung oder Reparatur von Metadaten/EXIF-Tags.
+X4  Keine Echtzeit-Überwachung von Ordnern, kein Hintergrunddienst.
+    Das Programm läuft nur auf manuellen Start.
+    (Hinweis: Die KI-Analyse aus F24 läuft nur, solange das Programm
+    geöffnet ist, nicht als Hintergrunddienst.) (geändert 0.6)
+X5  Archive (ZIP, RAR, 7z) und verschlüsselte Container werden wie normale
+    Einzeldateien behandelt und nicht entpackt.
+X6  Keine Mehrbenutzer-Fähigkeit oder Rechteverwaltung.
+X7  Keine Netzlaufwerke/NAS in Version 1 (nur interne und direkt per USB
+    angeschlossene Festplatten).
+
+=== 6. OFFENE FRAGEN ===
+Beantwortet:
+Q1  Festplatten bis 10 TB, Dateianzahl nicht beschränkt.
+    -> F4, F5, N5, N11
+Q2  Gemischte Dateiarten. -> F11, F14
+Q3  Interne und per USB direkt angeschlossene externe Festplatten.
+    -> F20, S8, S9, S10, N12, X7
+Q4  Grafische Oberfläche ist wichtig. -> N8 = M, N10, N14
+
+Q5  Zielstruktur: Ziel\Fotos\2024\03\ -> F11 (korrigiert durch Q9)
+Q6  Sortiert wird meist innerhalb derselben Festplatte. -> F21, S8
+Q7  Linux-Testsystem: Linux Mint. -> N16
+Q8  Auftraggeber: Anfänger bis Fortgeschritten. -> N17
+Q9  Ziel liegt standardmäßig auf demselben Laufwerk wie die Quelle,
+    nicht im lokalen Dokumentenordner. -> F11
+Q10 Cloud-Synchronisation kann vorkommen. Lösung: erkennen und warnen,
+    Synchronisation bleibt Sache von Windows bzw. des Cloud-Programms.
+    -> N18, X1
+
+Q11 KI klassifiziert Bilder und Dateien nach Themen und sortiert sie
+    danach (z. B. Urlaubsfotos, Screenshots). -> F24, F28
+Q12 Modelle in der Datei; Programm läuft von der Systemfestplatte. -> N6
+Q13 Zielhardware: 8 GB RAM, in der Regel ohne Grafikkarte. -> N19
+
+Architektur:
+A1  Programmiersprache: Rust. (entschieden 0.7)
+A2  Oberfläche: rein in Rust, kein Qt, keine zusätzliche Beschreibungs-
+    sprache (also auch kein Slint). Kandidaten: egui oder iced (beide
+    MIT/Apache 2.0). Auswahl im Architekturentwurf. (geändert 0.8)
+    Pflichtkriterium: Listen mit 500.000+ Einträgen flüssig anzeigen
+    (nur sichtbare Zeilen zeichnen). Tendenz: egui. (geändert 0.9)
+A3  KI-Modelle: siehe KI_Modellanalyse; Auswahl nach Test mit echten
+    Fotos auf einem 8-GB-Laptop. (neu 0.7)
+A4  KI-Laufzeit: prüfen, ob beide Stufen mit EINER Laufzeit laufen können
+    (statt Candle + llama.cpp). (neu 0.9)
+
+Offen (Anforderungen):
+(keine)
+
+=== 7. ENTSCHEIDUNGSPROTOKOLL ===
+Datum      | Entscheidung                                   | Begründung                                   | Vorschlag von
+17.12.2026 | N8 grafische Oberfläche K -> M                 | Oberfläche ist wichtig                       | Auftraggeber
+17.12.2026 | F4, F5 S -> M                                  | 10 TB über USB, Scans dauern Stunden         | Claude
+17.12.2026 | F13 S -> M                                     | Sortieren ohne Konfliktlösung gefährdet Daten| Gemini
+17.12.2026 | Erstellungsdatum wird nicht zum Sortieren genutzt | beim Kopieren unzuverlässig, Linux fehlt es | Gemini + Claude
+17.12.2026 | 0-Byte-Dateien standardmäßig ignoriert (F16)   | alle leeren Dateien wären sonst "gleich"     | Gemini
+17.12.2026 | Hardlinks gesondert behandeln (F17)            | kein Platzgewinn, Gefahr für Backups         | Gemini
+17.12.2026 | Quarantäne nur manuell leeren, kein Auto-Löschen (S7) | Löschen muss bewusste Entscheidung sein | Claude
+17.12.2026 | Verschieben über Laufwerke: Kopie -> Hash -> Löschen + Journal (S8) | Crash- und USB-Sicherheit | Gemini + Claude
+17.12.2026 | N5 in messbare Teilziele aufgeteilt            | "vertretbare Zeit" ist nicht testbar          | Gemini + Claude
+17.12.2026 | X3 bis X7 aufgenommen                          | Schutz vor ausufernden Anforderungen         | Gemini (X7: Claude)
+17.12.2026 | NTFS auf USB-Festplatten ausdrücklich berücksichtigen (N12, N15) | USB-Platten sind oft NTFS | Auftraggeber
+17.12.2026 | Zielstruktur <Ziel>\<Kategorie>\<JJJJ>\<MM>\ (F11) | Wunsch Auftraggeber (Q5)                  | Auftraggeber
+17.12.2026 | Testsysteme Windows 11 + Linux Mint (N16)      | Q7                                            | Auftraggeber
+17.12.2026 | Einsteigergerechte Doku (N17)                  | Q8                                            | Claude
+17.12.2026 | Ziel standardmäßig auf Quell-Laufwerk (F11)    | Q9, passt zu Q6                               | Auftraggeber
+17.12.2026 | Cloud-Ordner: nur erkennen + warnen, Platzhalter überspringen (N18) | einfach umsetzbar, verhindert ungewollte Downloads | Claude
+17.12.2026 | Datei-ID kein Änderungskriterium (F5, N15d)    | IDs können sich beim Einhängen ändern         | Gemini + Claude
+17.12.2026 | Zeittoleranz 2 s / 1 h auf FAT32/exFAT (F5, F9) | Rundung und Sommerzeit                       | Gemini
+17.12.2026 | Standard Verschieben, gleicher Inhalt im Ziel = kein Nummerieren (F11, F13) | verhindert Rechnung (2), (3) ... | Gemini + Claude
+17.12.2026 | Flache Quarantäne-Struktur (S2)                | Pfadlänge                                     | Gemini
+17.12.2026 | Ziel/Quarantäne je Laufwerk (F22)              | mehrere Quell-Laufwerke                       | Gemini
+17.12.2026 | Leere Ordner mit Systemdateien/Links (F19)     | eindeutige Regel                              | Gemini
+18.12.2026 | KI optional, Stufenfolge Regeln -> Grob-KI -> LLM (F23-F28) | schnelle Ergebnisse zuerst      | Auftraggeber
+18.12.2026 | KI als Phase 2, Architektur ab Version 1 vorbereitet | Version 1 klein halten                 | Claude
+18.12.2026 | N6 S -> M: eine Datei mit GUI und integrierter KI | Wunsch Auftraggeber                         | Auftraggeber
+18.12.2026 | Lesbarkeit des Codes für Auftraggeber nicht entscheidend | Aussage Auftraggeber               | Auftraggeber
+19.12.2026 | Rust als Programmiersprache (A1)               | eine Datei mit integrierter KI (N6)          | Claude + Auftraggeber
+19.12.2026 | Kein Qt (A2)                                   | Qt bräuchte C++-Bibliotheken neben der Datei | Claude
+19.12.2026 | Oberfläche rein in Rust, kein Slint (A2)       | Wunsch Auftraggeber                           | Auftraggeber
+19.12.2026 | F29 Urlaub über GPS verworfen                  | Bedienung einfach halten                      | Auftraggeber
+19.12.2026 | KI erst nach normalem Sortieren, per Rückfrage (F24) | schnelle Ergebnisse zuerst             | Auftraggeber
+19.12.2026 | Thema als Ordnerebene (F28)                    | Wunsch Auftraggeber (Q11)                     | Auftraggeber
+19.12.2026 | Zielhardware 8 GB ohne GPU (N19)               | Q13                                           | Auftraggeber
+19.12.2026 | KI gehört zu Version 1 (F23-F28 -> M)          | Wunsch Auftraggeber                           | Auftraggeber
+19.12.2026 | Variante B: Programmdatei + Modellordner (N6) ersetzt "Modelle in der Datei" | kleine Updates, Modelle austauschbar, keine 4-GB-Grenze | Auftraggeber
+19.12.2026 | Modus Schnell/Gründlich wählbar (F30)          | Wunsch Auftraggeber                           | Auftraggeber
+19.12.2026 | Doppeltes Verschieben bleibt, Rückgängig rückwärts (F24, S4) | Ablauf des Auftraggebers beibehalten | Gemini + Claude
+19.12.2026 | Unbrauchbarer PDF-Text -> _Unklar (F27)        | reine Rust-PDF-Leser sind nicht immer sauber  | Gemini
+19.12.2026 | Stufen nie gleichzeitig im Speicher (N19)      | 8 GB RAM                                      | Gemini + Claude
+19.12.2026 | Große Listen als Kriterium für Oberfläche (A2) | 500.000+ Dateien                              | Gemini
+19.12.2026 | Anforderungen als Version 1.0 freigegeben      | Reviews finden nur noch Details               | Auftraggeber
+
+=== 8. ÄNDERUNGSVERLAUF ===
+0.1  17.12.2026  Erste Fassung (Claude)
+0.2  17.12.2026  Antworten Q1-Q4 und Review von Gemini eingearbeitet
+0.3  17.12.2026  NTFS auf USB-Festplatten (N15), Antworten Q5-Q8 eingearbeitet
+0.4  17.12.2026  Zielordner korrigiert (Q9), Cloud-Ordner (N18, Q10)
+0.5  17.12.2026  Zweites Review von Gemini eingearbeitet
+0.6  18.12.2026  KI-Inhaltserkennung (F23-F28), N6 einzelne Datei als Muss
+0.7  19.12.2026  Rust entschieden, KI-Ablauf und Themen (F24, F28, F29), N19
+0.8  19.12.2026  F29 verworfen, Oberfläche rein in Rust (A2)
+0.9  19.12.2026  Drittes Gemini-Review; KI in Version 1; Variante B (N6); F30, F31
+1.0  19.12.2026  Freigabe durch Auftraggeber (inhaltlich identisch mit 0.9)

@@ -1,0 +1,16 @@
+[package]
+name = "app"
+description = "Dateisortierer – Programmstart und grafische Oberfläche"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dateisortierer"
+path = "src/main.rs"
+
+[dependencies]
+kern.workspace = true
+plattform.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
+rfd = "0.18"

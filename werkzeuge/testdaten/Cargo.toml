@@ -1,0 +1,10 @@
+[package]
+name = "testdaten"
+description = "Erzeugt einen Testordner mit Duplikaten, Umlauten, Namenskonflikten usw."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "testdaten"
+path = "src/main.rs"

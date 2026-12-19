@@ -1,0 +1,4 @@
+/target
+/paket
+*.zip
+*.tar.gz

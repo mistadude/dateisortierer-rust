@@ -1,0 +1,82 @@
+# Baut und testet den Dateisortierer automatisch für Windows und Linux.
+# - Bei jedem Hochladen (push): Tests + fertige Programme als "Artifacts"
+# - Bei einem Versions-Tag (z. B. v0.1.0): zusätzlich ein "Release" mit
+#   ZIP (Windows) und tar.gz (Linux) zum Herunterladen.
+
+name: Bauen und testen
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bauen:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-22.04   # ältere Basis -> läuft auch auf älteren Linux-Mint-Versionen
+            name: linux
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust installieren
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Zwischenspeicher für schnellere Builds
+        uses: Swatinem/rust-cache@v2
+
+      - name: Linux-Bibliotheken für die Oberfläche
+        if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      - name: Windows - C-Laufzeit fest einbinden (keine fehlenden DLLs)
+        if: matrix.name == 'windows'
+        shell: bash
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - name: Programm bauen
+        run: cargo build --release -p app -p testdaten
+
+      - name: Paket packen (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path paket/Dateisortierer | Out-Null
+          Copy-Item target/release/dateisortierer.exe paket/Dateisortierer/Dateisortierer.exe
+          Copy-Item target/release/testdaten.exe paket/Dateisortierer/testdaten.exe
+          Copy-Item LIESMICH.txt paket/Dateisortierer/
+          Compress-Archive -Path paket/Dateisortierer -DestinationPath Dateisortierer-windows.zip
+
+      - name: Paket packen (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          mkdir -p paket/Dateisortierer
+          cp target/release/dateisortierer target/release/testdaten LIESMICH.txt paket/Dateisortierer/
+          tar -czf Dateisortierer-linux.tar.gz -C paket Dateisortierer
+
+      - name: Als Artifact ablegen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dateisortierer-${{ matrix.name }}
+          path: Dateisortierer-${{ matrix.name }}.*
+
+      - name: Release veröffentlichen (nur bei Versions-Tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Dateisortierer-${{ matrix.name }}.*

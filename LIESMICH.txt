@@ -1,0 +1,32 @@
+DATEISORTIERER – Version 0.1 (Meilenstein M1: Duplikatsuche, nur lesen)
+=========================================================================
+
+WAS DIESE VERSION KANN
+- Einen oder mehrere Ordner (auch ganze Laufwerke) nach Duplikaten durchsuchen.
+- Duplikate werden am INHALT erkannt, nicht am Namen.
+- Bericht anzeigen und als CSV (Excel) oder HTML speichern.
+- Diese Version VERÄNDERT KEINE DATEIEN. Sie liest nur.
+
+STARTEN
+Windows:  ZIP entpacken, im Ordner "Dateisortierer" Doppelklick auf
+          Dateisortierer.exe.
+          Beim ersten Start kann Windows "Der Computer wurde durch Windows
+          geschützt" anzeigen, weil das Programm nicht signiert ist:
+          "Weitere Informationen" -> "Trotzdem ausführen".
+Linux:    tar.gz entpacken, im Ordner "Dateisortierer" Doppelklick auf
+          "dateisortierer" (oder im Terminal: ./dateisortierer).
+
+TESTDATEN ERZEUGEN (empfohlen für den ersten Test)
+Das Hilfsprogramm "testdaten" legt einen Ordner mit absichtlichen
+Duplikaten, Umlauten, gleichnamigen Dateien usw. an.
+Windows (Eingabeaufforderung im Ordner "Dateisortierer"):
+    testdaten.exe C:\Temp
+Linux (Terminal im Ordner "Dateisortierer"):
+    ./testdaten ~/Schreibtisch
+Danach im Dateisortierer den neuen Ordner "Dateisortierer-Testdaten"
+auswählen und "Duplikate suchen" klicken. Das Hilfsprogramm zeigt an,
+welches Ergebnis zu erwarten ist.
+
+RÜCKMELDUNG
+Bitte notieren: Betriebssystem, durchsuchter Ordner/Laufwerk
+(intern/USB, NTFS/exFAT/FAT32), Anzahl Dateien, Dauer, Auffälligkeiten.

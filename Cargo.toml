@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kern",
+    "crates/plattform",
+    "crates/app",
+    "werkzeuge/testdaten",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.87"
+
+[workspace.dependencies]
+kern = { path = "crates/kern" }
+plattform = { path = "crates/plattform" }
+blake3 = "1.8"
+walkdir = "2.5"
+same-file = "1.0"
+dunce = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

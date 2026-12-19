@@ -1,0 +1,9 @@
+[package]
+name = "plattform"
+description = "Betriebssystem-Besonderheiten (Windows/Linux) an einer Stelle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dunce.workspace = true

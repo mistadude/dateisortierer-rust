@@ -1,1 +1,41 @@
-# dateisortierer-rust
+# Dateisortierer
+
+Lokales Programm für Windows und Linux, das Dateien auf internen und
+USB-Festplatten erfasst, Duplikate zuverlässig erkennt und Dateien sortiert –
+ohne dass Daten verloren gehen. Optional mit lokaler KI zur Themen-Sortierung.
+
+## Stand
+
+| Meilenstein | Inhalt | Status |
+|---|---|---|
+| M1 | Oberfläche + Scannen + Duplikatbericht (nur lesen) | **in Arbeit / zum Test** |
+| M2 | Datenbank, Fortsetzen, erneuter Scan nur geänderter Dateien | offen |
+| M3 | Plan, Journal, Quarantäne, sicheres Verschieben | offen |
+| M4 | Sortieren nach Typ und Datum (inkl. EXIF) | offen |
+| M5 | Oberfläche für alle Funktionen | offen |
+| M6 | KI-Themensortierung | offen |
+| M7 | Auslieferung Windows + Linux, Anleitung | offen |
+
+## Herunterladen
+
+Fertige Programme: Seite **Releases** (rechts auf der Startseite des
+Repositorys). Hinweise zum Start: `LIESMICH.txt`.
+
+## Projektdokumente
+
+- [docs/ANFORDERUNGEN.txt](docs/ANFORDERUNGEN.txt) – Anforderungen (Version 1.0, freigegeben)
+- [docs/ARCHITEKTUR.txt](docs/ARCHITEKTUR.txt) – Architektur
+- [docs/KI_MODELLANALYSE.txt](docs/KI_MODELLANALYSE.txt) – Auswahl der KI-Modelle
+
+## Aufbau des Codes
+
+```
+crates/kern        Fachlogik ohne Oberfläche (Scannen, Hashen, Duplikate, Berichte)
+crates/plattform   Windows/Linux-Besonderheiten
+crates/app         Programmstart und grafische Oberfläche (egui)
+werkzeuge/testdaten  Erzeugt Testordner mit Duplikaten, Umlauten usw.
+```
+
+Bauen und testen (nur für Entwickler): `cargo test --workspace`,
+`cargo run -p app`. GitHub baut bei jedem Hochladen automatisch
+(siehe `.github/workflows/bauen.yml`).

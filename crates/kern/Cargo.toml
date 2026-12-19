@@ -1,0 +1,16 @@
+[package]
+name = "kern"
+description = "Fachlogik des Dateisortierers, ohne Oberfläche (N14)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+plattform.workspace = true
+blake3.workspace = true
+walkdir.workspace = true
+same-file.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
