@@ -1,5 +1,6 @@
-//! Grafische Oberfläche (egui), Stand M1:
-//! Quellordner wählen -> Durchsuchen (mit Fortschritt/Abbruch) -> Duplikatbericht.
+//! Grafische Oberfläche (egui), Stand M2:
+//! Quellordner wählen -> Durchsuchen (mit Fortschritt/Abbruch/Fortsetzen)
+//! -> Duplikatbericht. Ergebnisse werden in der Datenbank gespeichert.
 //! REIN LESEND – es werden keine Dateien verändert (S11).
 
 use std::path::PathBuf;
@@ -9,13 +10,13 @@ use std::sync::Arc;
 use std::thread;
 
 use eframe::egui::{self, Color32, RichText};
-use kern::{format, Ergebnis, Fortschritt, ScanOptionen};
+use kern::{format, Ergebnis, Fehlschlag, Fortschritt, ScanOptionen};
 
 /// Nachrichten vom Hintergrund-Thread an die Oberfläche.
 enum Nachricht {
     Fortschritt(Fortschritt),
     Fertig(Box<Ergebnis>),
-    Abgebrochen,
+    Fehlschlag(Fehlschlag),
 }
 
 enum Zustand {
@@ -80,28 +81,75 @@ pub struct App {
     quellen: Vec<PathBuf>,
     eingabe: String,
     leere_einbeziehen: bool,
+    tiefenpruefung: bool,
     zustand: Zustand,
     meldung: Option<(String, bool)>, // (Text, ist_fehler)
+    datenbank: Option<PathBuf>,
+    /// Letzter Durchlauf wurde nicht beendet -> "Fortsetzen" anbieten [F4].
+    unterbrochen: Option<(String, Vec<PathBuf>)>,
+}
+
+fn datenbank_pfad() -> Option<PathBuf> {
+    plattform::datenordner().map(|d| d.join("dateisortierer.db"))
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::light());
-        App {
+        let mut app = App {
             quellen: Vec::new(),
             eingabe: String::new(),
             leere_einbeziehen: false,
+            tiefenpruefung: false,
             zustand: Zustand::Bereit,
             meldung: None,
+            datenbank: datenbank_pfad(),
+            unterbrochen: None,
+        };
+        app.letzten_durchlauf_laden();
+        app
+    }
+
+    /// Quellen des letzten Durchlaufs vorbelegen; unterbrochenen erkennen.
+    fn letzten_durchlauf_laden(&mut self) {
+        let Some(pfad) = &self.datenbank else {
+            self.meldung = Some((
+                "Datenordner des Programms nicht gefunden – Ergebnisse können nicht gespeichert werden.".into(),
+                true,
+            ));
+            return;
+        };
+        if !pfad.exists() {
+            return;
+        }
+        match datenbank::Datenbank::oeffnen(pfad).and_then(|db| db.letzter_scan()) {
+            Ok(Some(s)) => {
+                let quellen: Vec<PathBuf> = s.quellen.iter().map(PathBuf::from).collect();
+                if s.status != "fertig" {
+                    let wann = chrono::DateTime::from_timestamp(s.start, 0)
+                        .map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string())
+                        .unwrap_or_default();
+                    self.unterbrochen = Some((wann, quellen.clone()));
+                }
+                if self.quellen.is_empty() {
+                    self.quellen = quellen.into_iter().filter(|p| p.is_dir()).collect();
+                }
+            }
+            Ok(None) => {}
+            Err(e) => self.meldung = Some((format!("Datenbank konnte nicht geöffnet werden: {e}"), true)),
         }
     }
 
     fn starten(&mut self, ctx: &egui::Context) {
+        let Some(db) = self.datenbank.clone() else { return };
         let opt = ScanOptionen {
             quellen: self.quellen.clone(),
             ausschluss_ordner: Vec::new(),
             leere_dateien_einbeziehen: self.leere_einbeziehen,
+            datenbank: db,
+            tiefenpruefung: self.tiefenpruefung,
         };
+        self.unterbrochen = None;
         let (tx, rx) = mpsc::channel();
         let abbruch = Arc::new(AtomicBool::new(false));
         let abbruch_t = abbruch.clone();
@@ -116,7 +164,7 @@ impl App {
             let r = kern::analysieren(&opt, &abbruch_t, &mut melde);
             let _ = tx.send(match r {
                 Ok(e) => Nachricht::Fertig(Box::new(e)),
-                Err(_) => Nachricht::Abgebrochen,
+                Err(f) => Nachricht::Fehlschlag(f),
             });
             ctx_t.request_repaint();
         });
@@ -131,15 +179,26 @@ impl App {
                 match n {
                     Nachricht::Fortschritt(f) => *letzter = Some(f),
                     Nachricht::Fertig(e) => neu = Some(Zustand::Fertig(Box::new(Ansicht::new(*e)))),
-                    Nachricht::Abgebrochen => {
-                        self.meldung = Some(("Durchsuchen abgebrochen. Es wurde nichts verändert.".into(), false));
+                    Nachricht::Fehlschlag(Fehlschlag::Abgebrochen) => {
+                        self.meldung = Some((
+                            "Durchsuchen abgebrochen. Es wurde nichts verändert. Bisherige Ergebnisse sind gespeichert – \"Fortsetzen\" macht dort weiter.".into(),
+                            false,
+                        ));
+                        neu = Some(Zustand::Bereit);
+                    }
+                    Nachricht::Fehlschlag(Fehlschlag::Datenbank(t)) => {
+                        self.meldung = Some((format!("Fehler in der Datenbank: {t}"), true));
                         neu = Some(Zustand::Bereit);
                     }
                 }
             }
         }
         if let Some(z) = neu {
+            let war_abbruch = matches!(z, Zustand::Bereit);
             self.zustand = z;
+            if war_abbruch {
+                self.letzten_durchlauf_laden();
+            }
         }
     }
 
@@ -152,8 +211,39 @@ impl App {
     // ---------- Ansichten ----------
 
     fn ansicht_bereit(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if let Some((wann, quellen)) = self.unterbrochen.clone() {
+            let mut fortsetzen = false;
+            egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 248, 225)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(RichText::new(format!("Die letzte Suche vom {wann} wurde nicht beendet.")).strong());
+                ui.label("Bereits geprüfte Dateien sind gespeichert und müssen nicht erneut gelesen werden.");
+                ui.horizontal(|ui| {
+                    if ui.button("Fortsetzen").clicked() {
+                        fortsetzen = true;
+                    }
+                    if ui.button("Hinweis ausblenden").clicked() {
+                        self.unterbrochen = None;
+                    }
+                });
+            });
+            if fortsetzen {
+                self.quellen = quellen.into_iter().filter(|p| p.is_dir()).collect();
+                if self.quellen.is_empty() {
+                    self.meldung = Some((
+                        "Die Ordner der letzten Suche sind nicht erreichbar (USB-Festplatte angeschlossen?).".into(),
+                        true,
+                    ));
+                } else {
+                    self.starten(ctx);
+                    return;
+                }
+            }
+            ui.add_space(10.0);
+        }
         ui.heading("1. Ordner auswählen");
-        ui.label("Wähle einen oder mehrere Ordner (auch ganze Laufwerke), die nach Duplikaten durchsucht werden sollen.");
+        ui.label(
+            "Wähle einen oder mehrere Ordner (auch ganze Laufwerke), die nach Duplikaten durchsucht werden sollen.",
+        );
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
@@ -163,7 +253,11 @@ impl App {
                 }
             }
             ui.label("oder Pfad eingeben:");
-            let te = ui.add(egui::TextEdit::singleline(&mut self.eingabe).desired_width(380.0).hint_text("z. B. D:\\Fotos oder /media/usb"));
+            let te = ui.add(
+                egui::TextEdit::singleline(&mut self.eingabe)
+                    .desired_width(380.0)
+                    .hint_text("z. B. D:\\Fotos oder /media/usb"),
+            );
             let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.button("Hinzufügen").clicked() || enter) && !self.eingabe.trim().is_empty() {
                 let p = PathBuf::from(self.eingabe.trim());
@@ -199,13 +293,15 @@ impl App {
 
         ui.add_space(8.0);
         ui.checkbox(&mut self.leere_einbeziehen, "Leere Dateien (0 Byte) ebenfalls als Duplikate zählen");
+        ui.checkbox(&mut self.tiefenpruefung, "Tiefenprüfung: alle Dateien neu lesen (langsamer)")
+            .on_hover_text("Normalerweise werden unveränderte Dateien aus früheren Suchen nicht erneut gelesen. Die Tiefenprüfung liest trotzdem alles neu – sinnvoll, wenn ein Programm Dateien verändert, ohne das Änderungsdatum anzupassen.");
         ui.add_space(12.0);
 
         ui.heading("2. Durchsuchen");
         ui.label("System-, Programm- und Papierkorbordner werden automatisch übersprungen. Es werden keine Dateien verändert.");
         ui.add_space(6.0);
         let knopf = egui::Button::new(RichText::new("Duplikate suchen").size(16.0)).min_size(egui::vec2(200.0, 34.0));
-        if ui.add_enabled(!self.quellen.is_empty(), knopf).clicked() {
+        if ui.add_enabled(!self.quellen.is_empty() && self.datenbank.is_some(), knopf).clicked() {
             self.starten(ctx);
         }
     }
@@ -233,15 +329,23 @@ impl App {
                     } else {
                         f.dateien_erledigt as f32 / f.dateien_gesamt as f32
                     };
-                    let mut text = format!("{} von {} Dateien", format::zahl(f.dateien_erledigt), format::zahl(f.dateien_gesamt));
+                    let mut text =
+                        format!("{} von {} Dateien", format::zahl(f.dateien_erledigt), format::zahl(f.dateien_gesamt));
                     if f.bytes_gesamt > 0 {
-                        text += &format!(" – {} von {}", format::groesse(f.bytes_erledigt), format::groesse(f.bytes_gesamt));
+                        text += &format!(
+                            " – {} von {}",
+                            format::groesse(f.bytes_erledigt),
+                            format::groesse(f.bytes_gesamt)
+                        );
                     }
                     ui.label(text);
                     ui.add(egui::ProgressBar::new(anteil.clamp(0.0, 1.0)).show_percentage());
                 }
                 if let Some(p) = &f.aktuell {
-                    ui.add(egui::Label::new(RichText::new(p.display().to_string()).small().color(Color32::GRAY)).truncate());
+                    ui.add(
+                        egui::Label::new(RichText::new(p.display().to_string()).small().color(Color32::GRAY))
+                            .truncate(),
+                    );
                 }
             }
         }
@@ -278,7 +382,10 @@ impl App {
 
         egui::Grid::new("zusammenfassung").num_columns(4).spacing([24.0, 4.0]).show(ui, |ui| {
             ui.label("Dateien gesamt:");
-            ui.label(RichText::new(format!("{} ({})", format::zahl(e.dateien_gesamt), format::groesse(e.bytes_gesamt))).strong());
+            ui.label(
+                RichText::new(format!("{} ({})", format::zahl(e.dateien_gesamt), format::groesse(e.bytes_gesamt)))
+                    .strong(),
+            );
             ui.label("Dauer:");
             ui.label(format::dauer(e.dauer));
             ui.end_row();
@@ -288,12 +395,34 @@ impl App {
             ui.label(format::zahl(e.duplikat_dateien()));
             ui.end_row();
             ui.label("Möglicher Platzgewinn:");
-            ui.label(RichText::new(format::groesse(e.platzgewinn_gesamt())).strong().color(Color32::from_rgb(0, 110, 0)));
+            ui.label(
+                RichText::new(format::groesse(e.platzgewinn_gesamt())).strong().color(Color32::from_rgb(0, 110, 0)),
+            );
             ui.label("Probleme:");
             let n = e.fehler.len() as u64;
-            ui.label(RichText::new(format::zahl(n)).color(if n > 0 { Color32::from_rgb(170, 90, 0) } else { Color32::GRAY }));
+            ui.label(RichText::new(format::zahl(n)).color(if n > 0 {
+                Color32::from_rgb(170, 90, 0)
+            } else {
+                Color32::GRAY
+            }));
+            ui.end_row();
+            ui.label("Tatsächlich gelesen:");
+            ui.label(format::groesse(e.bytes_gelesen));
+            ui.label("Aus früheren Suchen übernommen:");
+            ui.label(format!("{} Dateien", format::zahl(e.dateien_uebernommen)));
             ui.end_row();
         });
+        for l in &e.laufwerke {
+            let mut t = format!("Laufwerk {} – {}", l.wurzel.display(), l.dateisystem);
+            if !l.bezeichnung.is_empty() {
+                t += &format!(" – „{}“", l.bezeichnung);
+            }
+            t += &format!(" – Kennung {}", l.kennung);
+            if l.nur_lesbar {
+                t += " – NUR LESBAR eingebunden";
+            }
+            ui.label(RichText::new(t).small().color(Color32::GRAY));
+        }
         ui.label(
             RichText::new("Es wurde nichts verändert. Das Verschieben von Duplikaten in die Quarantäne folgt in einer späteren Version.")
                 .small()
@@ -304,7 +433,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut a.reiter, Reiter::Duplikate, format!("Duplikate ({})", e.gruppen.len()));
             ui.selectable_value(&mut a.reiter, Reiter::Hardlinks, format!("Hardlinks ({})", e.hardlink_gruppen.len()));
-            ui.selectable_value(&mut a.reiter, Reiter::Probleme, format!("Probleme & Übersprungenes ({})", e.fehler.len()));
+            ui.selectable_value(
+                &mut a.reiter,
+                Reiter::Probleme,
+                format!("Probleme & Übersprungenes ({})", e.fehler.len()),
+            );
         });
         ui.separator();
 
@@ -313,7 +446,11 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Filter:");
                     if ui
-                        .add(egui::TextEdit::singleline(&mut a.filter).hint_text("Teil eines Pfads, z. B. Urlaub").desired_width(300.0))
+                        .add(
+                            egui::TextEdit::singleline(&mut a.filter)
+                                .hint_text("Teil eines Pfads, z. B. Urlaub")
+                                .desired_width(300.0),
+                        )
                         .changed()
                     {
                         a.zeilen_bauen();
@@ -324,40 +461,52 @@ impl App {
                 }
                 let zeilenhoehe = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
                 let e = &a.ergebnis;
-                egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, zeilenhoehe, a.zeilen.len(), |ui, bereich| {
-                    for z in &a.zeilen[bereich] {
-                        match *z {
-                            Zeile::Kopf(gi) => {
-                                let g = &e.gruppen[gi];
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Gruppe {} – {} Exemplare à {} – Platzgewinn {}",
-                                        gi + 1,
-                                        g.exemplare.len(),
-                                        format::groesse(g.groesse),
-                                        format::groesse(g.platzgewinn())
-                                    ))
-                                    .strong(),
-                                );
-                            }
-                            Zeile::Datei(gi, xi) => {
-                                let x = &e.gruppen[gi].exemplare[xi];
-                                ui.horizontal(|ui| {
-                                    ui.add_space(16.0);
-                                    ui.label(RichText::new(format::zeitpunkt(x.datei.geaendert)).monospace().color(Color32::GRAY));
-                                    ui.label(x.datei.pfad.display().to_string());
-                                });
-                            }
-                            Zeile::Hardlink(gi, xi, hi) => {
-                                let p = &e.gruppen[gi].exemplare[xi].hardlinks[hi];
-                                ui.horizontal(|ui| {
-                                    ui.add_space(40.0);
-                                    ui.label(RichText::new(format!("↳ Hardlink (gleiche Datei): {}", p.display())).color(Color32::GRAY));
-                                });
+                egui::ScrollArea::both().auto_shrink([false, false]).show_rows(
+                    ui,
+                    zeilenhoehe,
+                    a.zeilen.len(),
+                    |ui, bereich| {
+                        for z in &a.zeilen[bereich] {
+                            match *z {
+                                Zeile::Kopf(gi) => {
+                                    let g = &e.gruppen[gi];
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Gruppe {} – {} Exemplare à {} – Platzgewinn {}",
+                                            gi + 1,
+                                            g.exemplare.len(),
+                                            format::groesse(g.groesse),
+                                            format::groesse(g.platzgewinn())
+                                        ))
+                                        .strong(),
+                                    );
+                                }
+                                Zeile::Datei(gi, xi) => {
+                                    let x = &e.gruppen[gi].exemplare[xi];
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(16.0);
+                                        ui.label(
+                                            RichText::new(format::zeitpunkt(x.datei.geaendert))
+                                                .monospace()
+                                                .color(Color32::GRAY),
+                                        );
+                                        ui.label(x.datei.pfad.display().to_string());
+                                    });
+                                }
+                                Zeile::Hardlink(gi, xi, hi) => {
+                                    let p = &e.gruppen[gi].exemplare[xi].hardlinks[hi];
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(40.0);
+                                        ui.label(
+                                            RichText::new(format!("↳ Hardlink (gleiche Datei): {}", p.display()))
+                                                .color(Color32::GRAY),
+                                        );
+                                    });
+                                }
                             }
                         }
-                    }
-                });
+                    },
+                );
             }
             Reiter::Hardlinks => {
                 ui.label("Diese Pfade zeigen auf dieselbe physische Datei. Sie belegen nur einmal Platz und sind deshalb keine Duplikate.");
@@ -390,14 +539,19 @@ impl App {
                     ui.label("Keine Fehler.");
                 }
                 let zeilenhoehe = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
-                egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, zeilenhoehe, e.fehler.len(), |ui, bereich| {
-                    for f in &e.fehler[bereich] {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&f.meldung).color(Color32::from_rgb(170, 90, 0)));
-                            ui.label(f.pfad.display().to_string());
-                        });
-                    }
-                });
+                egui::ScrollArea::both().auto_shrink([false, false]).show_rows(
+                    ui,
+                    zeilenhoehe,
+                    e.fehler.len(),
+                    |ui, bereich| {
+                        for f in &e.fehler[bereich] {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&f.meldung).color(Color32::from_rgb(170, 90, 0)));
+                                ui.label(f.pfad.display().to_string());
+                            });
+                        }
+                    },
+                );
             }
         }
 
@@ -434,7 +588,10 @@ impl eframe::App for App {
         egui::Panel::top("kopf").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Dateisortierer").size(20.0).strong());
-                ui.label(RichText::new("Version 0.1 – Duplikatsuche (nur lesen)").color(Color32::GRAY));
+                ui.label(
+                    RichText::new(concat!("Version ", env!("CARGO_PKG_VERSION"), " – Duplikatsuche (nur lesen)"))
+                        .color(Color32::GRAY),
+                );
             });
         });
 

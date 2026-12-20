@@ -12,6 +12,10 @@ pub struct ScanOptionen {
     pub ausschluss_ordner: Vec<PathBuf>,
     /// Leere Dateien (0 Byte) als Duplikate behandeln? Standard: nein [F16].
     pub leere_dateien_einbeziehen: bool,
+    /// Pfad der Datenbankdatei (Ergebnisse früherer Durchläufe) [F5].
+    pub datenbank: PathBuf,
+    /// Tiefenprüfung: alle Dateien neu lesen, Zwischenspeicher ignorieren [F5].
+    pub tiefenpruefung: bool,
 }
 
 /// Eine erfasste Datei.
@@ -83,6 +87,12 @@ pub struct Ergebnis {
     pub fehler: Vec<Fehler>,
     pub dauer: Duration,
     pub zeitpunkt: chrono::DateTime<chrono::Local>,
+    /// Tatsächlich von der Platte gelesene Datenmenge (Hashen).
+    pub bytes_gelesen: u64,
+    /// Dateien, deren Prüfergebnis aus einem früheren Durchlauf stammt [F5].
+    pub dateien_uebernommen: u64,
+    /// Beteiligte Laufwerke [F20].
+    pub laufwerke: Vec<plattform::LaufwerkInfo>,
 }
 
 impl Ergebnis {
@@ -130,3 +140,25 @@ pub struct Fortschritt {
 /// Der Nutzer hat den Vorgang abgebrochen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Abgebrochen;
+
+/// Warum ein Durchlauf nicht fertig wurde.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fehlschlag {
+    /// Vom Nutzer abgebrochen. Bisherige Ergebnisse sind gespeichert und
+    /// werden beim nächsten Durchlauf wiederverwendet [F4].
+    Abgebrochen,
+    /// Datenbank nicht nutzbar (z. B. Platte voll, keine Schreibrechte).
+    Datenbank(String),
+}
+
+impl From<Abgebrochen> for Fehlschlag {
+    fn from(_: Abgebrochen) -> Self {
+        Fehlschlag::Abgebrochen
+    }
+}
+
+impl From<datenbank::rusqlite::Error> for Fehlschlag {
+    fn from(e: datenbank::rusqlite::Error) -> Self {
+        Fehlschlag::Datenbank(e.to_string())
+    }
+}

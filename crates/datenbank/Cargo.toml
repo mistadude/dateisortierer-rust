@@ -1,0 +1,12 @@
+[package]
+name = "datenbank"
+description = "SQLite-Datenbank des Dateisortierers (Architektur Abschnitt 4)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile.workspace = true

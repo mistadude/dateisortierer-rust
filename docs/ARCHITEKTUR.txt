@@ -1,5 +1,5 @@
 ARCHITEKTURENTWURF: Dateisortierer mit Duplikaterkennung
-Stand: 19.12.2026 | Version 0.2 (Entwurf) | Autor: Claude, Review: Gemini
+Stand: 20.12.2026 | Version 0.3 (Entwurf) | Autor: Claude, Review: Gemini
 Grundlage: PROJEKT_Anforderungen v1.0, KI_Modellanalyse v0.2
 Verweise auf Anforderungen in eckigen Klammern, z. B. [F5], [S8].
 
@@ -104,6 +104,11 @@ Zugriffsregel (neu 0.2): SQLite erlaubt nur einen Schreiber gleichzeitig.
     Verbindungen im WAL-Modus mit busy_timeout (z. B. 5 s).
   - Aufträge, die zusammengehören (siehe 6.2), werden dem Schreib-Thread
     als EIN Auftrag übergeben und in EINER Transaktion ausgeführt.
+  Umsetzung M2 (Stand 0.3): Solange nur ein Hintergrund-Thread arbeitet,
+  ist ER der einzige Schreiber (eigene Verbindung); die Oberfläche liest
+  nur. Ein eigener Schreib-Thread mit Nachrichtenkanal wird eingeführt,
+  sobald mehrere Threads parallel schreiben (z. B. paralleles Hashen auf
+  SSDs). Pfade werden relativ zur Laufwerkswurzel als Bytes gespeichert.
 
 Speicherort: Benutzer-Datenordner des Programms
   Windows: %APPDATA%\Dateisortierer\   Linux: ~/.local/share/dateisortierer/
@@ -412,7 +417,7 @@ letzter Schritt M7.)
 13. OFFENE ENTSCHEIDUNGEN UND RISIKEN
 ======================================================================
 Entscheidungen:
-E1  Oberfläche egui (Empfehlung) oder iced.
+E1  ENTSCHIEDEN 19.12.2026: egui.
 E2  ENTSCHIEDEN 19.12.2026: HEIC/RAW werden bei der KI übersprungen
     (siehe 9.2).
 E3  Teil-Hash-Größe 2 x 64 KB (Vorschlag, im Test messen).
@@ -444,3 +449,4 @@ Bewusst NICHT übernommen aus dem Gemini-Review:
                  Verschieben, ein Schreib-Thread, Platzhalter-Lösung,
                  Hardlink-Prüfung beim Planen, Laufwerkswurzel unter Linux,
                  HEIC/RAW (E2), PDF-Hilfsprozess, Windows-Kommandozeile
+0.3  20.12.2026  E1 entschieden (egui); Umsetzung Schreibregel in M2 (4.)

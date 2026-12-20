@@ -3,12 +3,13 @@ resolver = "2"
 members = [
     "crates/kern",
     "crates/plattform",
+    "crates/datenbank",
     "crates/app",
     "werkzeuge/testdaten",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.87"
@@ -16,6 +17,7 @@ rust-version = "1.87"
 [workspace.dependencies]
 kern = { path = "crates/kern" }
 plattform = { path = "crates/plattform" }
+datenbank = { path = "crates/datenbank" }
 blake3 = "1.8"
 walkdir = "2.5"
 same-file = "1.0"

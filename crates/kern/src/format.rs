@@ -45,7 +45,9 @@ pub fn zeitpunkt(t: Option<SystemTime>) -> String {
 /// Dauer lesbar, z. B. "2 min 05 s".
 pub fn dauer(d: std::time::Duration) -> String {
     let s = d.as_secs();
-    if s < 60 {
+    if s == 0 {
+        "unter 1 s".into()
+    } else if s < 60 {
         format!("{s} s")
     } else if s < 3600 {
         format!("{} min {:02} s", s / 60, s % 60)

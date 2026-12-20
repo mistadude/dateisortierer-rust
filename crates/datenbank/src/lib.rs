@@ -1,0 +1,294 @@
+//! Datenbank des Dateisortierers (SQLite, fest eingebaut).
+//!
+//! Regeln (Architektur 4):
+//! - WAL-Modus, Lesezugriffe mit Wartezeit (busy_timeout).
+//! - Es gibt immer nur EINEN Schreiber: in M2 ist das der Hintergrund-Thread
+//!   des Durchlaufs. Die Oberfläche liest nur.
+//! - Pfade werden relativ zur Laufwerkswurzel und verlustfrei als Bytes
+//!   gespeichert; das Laufwerk über seine eindeutige Kennung [F20].
+
+use std::path::Path;
+
+pub use rusqlite;
+use rusqlite::{params, Connection, OptionalExtension};
+
+/// Aktuelle Schema-Version. Bei Änderungen erhöhen und Migration ergänzen.
+const SCHEMA_VERSION: i32 = 1;
+
+pub struct Datenbank {
+    pub verbindung: Connection,
+}
+
+/// Stand eines früheren Durchlaufs.
+#[derive(Debug, Clone)]
+pub struct ScanEintrag {
+    pub id: i64,
+    pub start: i64,
+    pub status: String,
+    pub quellen: Vec<String>,
+}
+
+/// Bekannte Daten zu einer Datei aus einem früheren Durchlauf.
+#[derive(Debug, Clone)]
+pub struct DateiEintrag {
+    pub id: i64,
+    pub groesse: u64,
+    pub mtime_ns: Option<i64>,
+}
+
+impl Datenbank {
+    /// Öffnet (oder erzeugt) die Datenbank und bringt das Schema auf Stand.
+    pub fn oeffnen(pfad: &Path) -> rusqlite::Result<Self> {
+        if let Some(ordner) = pfad.parent() {
+            let _ = std::fs::create_dir_all(ordner);
+        }
+        let v = Connection::open(pfad)?;
+        v.busy_timeout(std::time::Duration::from_secs(5))?;
+        v.pragma_update(None, "journal_mode", "WAL")?;
+        v.pragma_update(None, "synchronous", "NORMAL")?;
+        v.pragma_update(None, "foreign_keys", "ON")?;
+        let db = Datenbank { verbindung: v };
+        db.schema()?;
+        Ok(db)
+    }
+
+    fn schema(&self) -> rusqlite::Result<()> {
+        let version: i32 = self.verbindung.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version >= SCHEMA_VERSION {
+            return Ok(());
+        }
+        self.verbindung.execute_batch(
+            "BEGIN;
+            CREATE TABLE IF NOT EXISTS laufwerke (
+                id              INTEGER PRIMARY KEY,
+                kennung         TEXT NOT NULL UNIQUE,
+                wurzel          BLOB NOT NULL,
+                dateisystem     TEXT NOT NULL,
+                bezeichnung     TEXT NOT NULL,
+                zuletzt_gesehen INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS scans (
+                id      INTEGER PRIMARY KEY,
+                start   INTEGER NOT NULL,
+                ende    INTEGER,
+                status  TEXT NOT NULL,          -- laeuft | fertig | abgebrochen
+                quellen TEXT NOT NULL           -- eine Quelle je Zeile
+            );
+            CREATE TABLE IF NOT EXISTS dateien (
+                id              INTEGER PRIMARY KEY,
+                laufwerk_id     INTEGER NOT NULL REFERENCES laufwerke(id),
+                pfad            BLOB NOT NULL,  -- relativ zur Laufwerkswurzel
+                groesse         INTEGER NOT NULL,
+                mtime_ns        INTEGER,
+                teilhash        TEXT,
+                vollhash        TEXT,
+                hash_verfahren  TEXT,
+                zuletzt_gesehen INTEGER NOT NULL,  -- scans.id
+                UNIQUE (laufwerk_id, pfad)
+            );
+            CREATE INDEX IF NOT EXISTS i_dateien_scan_groesse ON dateien (zuletzt_gesehen, groesse);
+            CREATE INDEX IF NOT EXISTS i_dateien_scan_voll ON dateien (zuletzt_gesehen, vollhash);
+            PRAGMA user_version = 1;
+            COMMIT;",
+        )
+    }
+
+    // ------------------------------------------------------------ Scans --
+
+    pub fn scan_beginnen(&self, quellen: &[String]) -> rusqlite::Result<i64> {
+        self.verbindung.execute(
+            "INSERT INTO scans (start, status, quellen) VALUES (?1, 'laeuft', ?2)",
+            params![jetzt(), quellen.join("\n")],
+        )?;
+        Ok(self.verbindung.last_insert_rowid())
+    }
+
+    pub fn scan_beenden(&self, id: i64, status: &str) -> rusqlite::Result<()> {
+        self.verbindung
+            .execute("UPDATE scans SET ende = ?1, status = ?2 WHERE id = ?3", params![jetzt(), status, id])?;
+        Ok(())
+    }
+
+    /// Letzter Durchlauf (für "Fortsetzen" und vorbelegte Quellen).
+    pub fn letzter_scan(&self) -> rusqlite::Result<Option<ScanEintrag>> {
+        self.verbindung
+            .query_row("SELECT id, start, status, quellen FROM scans ORDER BY id DESC LIMIT 1", [], |r| {
+                let q: String = r.get(3)?;
+                Ok(ScanEintrag {
+                    id: r.get(0)?,
+                    start: r.get(1)?,
+                    status: r.get(2)?,
+                    quellen: q.lines().map(str::to_string).filter(|s| !s.is_empty()).collect(),
+                })
+            })
+            .optional()
+    }
+
+    // -------------------------------------------------------- Laufwerke --
+
+    /// Laufwerk anlegen oder aktualisieren; liefert die id.
+    pub fn laufwerk_merken(
+        &self,
+        kennung: &str,
+        wurzel: &[u8],
+        dateisystem: &str,
+        bezeichnung: &str,
+        scan: i64,
+    ) -> rusqlite::Result<i64> {
+        self.verbindung.execute(
+            "INSERT INTO laufwerke (kennung, wurzel, dateisystem, bezeichnung, zuletzt_gesehen)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(kennung) DO UPDATE SET wurzel = excluded.wurzel,
+                 dateisystem = excluded.dateisystem, bezeichnung = excluded.bezeichnung,
+                 zuletzt_gesehen = excluded.zuletzt_gesehen",
+            params![kennung, wurzel, dateisystem, bezeichnung, scan],
+        )?;
+        self.verbindung.query_row("SELECT id FROM laufwerke WHERE kennung = ?1", [kennung], |r| r.get(0))
+    }
+
+    // ---------------------------------------------------------- Dateien --
+
+    pub fn datei_suchen(&self, laufwerk: i64, pfad: &[u8]) -> rusqlite::Result<Option<DateiEintrag>> {
+        let mut st = self
+            .verbindung
+            .prepare_cached("SELECT id, groesse, mtime_ns FROM dateien WHERE laufwerk_id = ?1 AND pfad = ?2")?;
+        st.query_row(params![laufwerk, pfad], |r| {
+            Ok(DateiEintrag { id: r.get(0)?, groesse: r.get::<_, i64>(1)? as u64, mtime_ns: r.get(2)? })
+        })
+        .optional()
+    }
+
+    /// Datei unverändert: nur als "gesehen" markieren (Hashes bleiben erhalten).
+    pub fn datei_gesehen(&self, id: i64, scan: i64) -> rusqlite::Result<()> {
+        self.verbindung
+            .prepare_cached("UPDATE dateien SET zuletzt_gesehen = ?1 WHERE id = ?2")?
+            .execute(params![scan, id])?;
+        Ok(())
+    }
+
+    /// Datei verändert: neue Werte, Hashes verwerfen.
+    pub fn datei_geaendert(&self, id: i64, groesse: u64, mtime_ns: Option<i64>, scan: i64) -> rusqlite::Result<()> {
+        self.verbindung
+            .prepare_cached(
+                "UPDATE dateien SET groesse = ?1, mtime_ns = ?2, teilhash = NULL, vollhash = NULL,
+                 hash_verfahren = NULL, zuletzt_gesehen = ?3 WHERE id = ?4",
+            )?
+            .execute(params![groesse as i64, mtime_ns, scan, id])?;
+        Ok(())
+    }
+
+    pub fn datei_neu(
+        &self,
+        laufwerk: i64,
+        pfad: &[u8],
+        groesse: u64,
+        mtime_ns: Option<i64>,
+        scan: i64,
+    ) -> rusqlite::Result<()> {
+        self.verbindung
+            .prepare_cached(
+                "INSERT INTO dateien (laufwerk_id, pfad, groesse, mtime_ns, zuletzt_gesehen)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![laufwerk, pfad, groesse as i64, mtime_ns, scan])?;
+        Ok(())
+    }
+
+    pub fn teilhash_setzen(&self, id: i64, h: &str) -> rusqlite::Result<()> {
+        self.verbindung
+            .prepare_cached("UPDATE dateien SET teilhash = ?1, hash_verfahren = 'blake3' WHERE id = ?2")?
+            .execute(params![h, id])?;
+        Ok(())
+    }
+
+    pub fn vollhash_setzen(&self, id: i64, h: &str) -> rusqlite::Result<()> {
+        self.verbindung
+            .prepare_cached("UPDATE dateien SET vollhash = ?1, hash_verfahren = 'blake3' WHERE id = ?2")?
+            .execute(params![h, id])?;
+        Ok(())
+    }
+
+    /// Tiefenprüfung [F5]: alle Hashes der in diesem Durchlauf gesehenen
+    /// Dateien verwerfen, damit alles neu gelesen wird.
+    pub fn hashes_verwerfen(&self, scan: i64) -> rusqlite::Result<()> {
+        self.verbindung.execute(
+            "UPDATE dateien SET teilhash = NULL, vollhash = NULL, hash_verfahren = NULL WHERE zuletzt_gesehen = ?1",
+            [scan],
+        )?;
+        Ok(())
+    }
+
+    /// Einträge unter einem Quellordner entfernen, die in diesem Durchlauf
+    /// nicht mehr gesehen wurden (gelöschte/verschobene Dateien).
+    pub fn verschwundene_entfernen(
+        &self,
+        laufwerk: i64,
+        praefix: &[u8],
+        trenner: &[u8],
+        scan: i64,
+    ) -> rusqlite::Result<usize> {
+        if praefix.is_empty() {
+            return self.verbindung.execute(
+                "DELETE FROM dateien WHERE laufwerk_id = ?1 AND zuletzt_gesehen < ?2",
+                params![laufwerk, scan],
+            );
+        }
+        let mut mit_trenner = praefix.to_vec();
+        mit_trenner.extend_from_slice(trenner);
+        self.verbindung.execute(
+            "DELETE FROM dateien WHERE laufwerk_id = ?1 AND zuletzt_gesehen < ?2
+             AND (pfad = ?3 OR substr(pfad, 1, ?4) = ?5)",
+            params![laufwerk, scan, praefix, mit_trenner.len() as i64, mit_trenner],
+        )
+    }
+
+    pub fn anfangen(&self) -> rusqlite::Result<()> {
+        self.verbindung.execute_batch("BEGIN")
+    }
+
+    pub fn festschreiben(&self) -> rusqlite::Result<()> {
+        self.verbindung.execute_batch("COMMIT")
+    }
+}
+
+/// Sekunden seit 1970.
+pub fn jetzt() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_und_grundfunktionen() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Datenbank::oeffnen(&t.path().join("x.db")).unwrap();
+        let s = db.scan_beginnen(&["/a".into()]).unwrap();
+        let l = db.laufwerk_merken("uuid:1", b"/", "ext4", "", s).unwrap();
+        assert_eq!(db.laufwerk_merken("uuid:1", b"/neu", "ext4", "", s).unwrap(), l);
+        db.datei_neu(l, b"a/b.txt", 10, Some(5), s).unwrap();
+        let e = db.datei_suchen(l, b"a/b.txt").unwrap().unwrap();
+        assert_eq!(e.groesse, 10);
+        db.scan_beenden(s, "fertig").unwrap();
+        assert_eq!(db.letzter_scan().unwrap().unwrap().status, "fertig");
+        // erneut öffnen: Schema bleibt
+        drop(db);
+        let db = Datenbank::oeffnen(&t.path().join("x.db")).unwrap();
+        assert!(db.datei_suchen(l, b"a/b.txt").unwrap().is_some());
+    }
+
+    #[test]
+    fn verschwundene_nur_unter_praefix() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Datenbank::oeffnen(&t.path().join("x.db")).unwrap();
+        let s1 = db.scan_beginnen(&[]).unwrap();
+        let l = db.laufwerk_merken("k", b"/", "ext4", "", s1).unwrap();
+        db.datei_neu(l, b"Fotos/a.jpg", 1, None, s1).unwrap();
+        db.datei_neu(l, b"FotosAlt/b.jpg", 1, None, s1).unwrap();
+        db.datei_neu(l, b"Musik/c.mp3", 1, None, s1).unwrap();
+        let s2 = db.scan_beginnen(&[]).unwrap();
+        let n = db.verschwundene_entfernen(l, b"Fotos", b"/", s2).unwrap();
+        assert_eq!(n, 1, "nur Fotos/a.jpg, nicht FotosAlt/ oder Musik/");
+    }
+}

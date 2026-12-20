@@ -47,10 +47,14 @@ pub fn html(e: &Ergebnis) -> String {
     o.push_str("body{font-family:system-ui,sans-serif;margin:2em;color:#222}table{border-collapse:collapse;width:100%;margin-bottom:1.5em}");
     o.push_str("td,th{border:1px solid #ccc;padding:4px 8px;text-align:left;font-size:13px}th{background:#f0f0f0}");
     o.push_str("h2{font-size:15px;margin:1.2em 0 .3em}.k{color:#666}</style></head><body>");
-    let _ = write!(o, "<h1>Duplikatbericht</h1><p class=\"k\">Erstellt am {}</p>", e.zeitpunkt.format("%d.%m.%Y %H:%M"));
+    let _ =
+        write!(o, "<h1>Duplikatbericht</h1><p class=\"k\">Erstellt am {}</p>", e.zeitpunkt.format("%d.%m.%Y %H:%M"));
     o.push_str("<table>");
     let zeilen = [
-        ("Durchsuchte Ordner", e.quellen.iter().map(|p| html_esc(&p.display().to_string())).collect::<Vec<_>>().join("<br>")),
+        (
+            "Durchsuchte Ordner",
+            e.quellen.iter().map(|p| html_esc(&p.display().to_string())).collect::<Vec<_>>().join("<br>"),
+        ),
         ("Dateien gesamt", format::zahl(e.dateien_gesamt)),
         ("Datenmenge gesamt", format::groesse(e.bytes_gesamt)),
         ("Duplikatgruppen", format::zahl(e.gruppen.len() as u64)),
@@ -84,7 +88,12 @@ pub fn html(e: &Ergebnis) -> String {
     if !e.fehler.is_empty() {
         o.push_str("<h2>Fehler</h2><table><tr><th>Pfad</th><th>Meldung</th></tr>");
         for f in &e.fehler {
-            let _ = write!(o, "<tr><td>{}</td><td>{}</td></tr>", html_esc(&f.pfad.display().to_string()), html_esc(&f.meldung));
+            let _ = write!(
+                o,
+                "<tr><td>{}</td><td>{}</td></tr>",
+                html_esc(&f.pfad.display().to_string()),
+                html_esc(&f.meldung)
+            );
         }
         o.push_str("</table>");
     }

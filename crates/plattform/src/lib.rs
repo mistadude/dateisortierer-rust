@@ -7,6 +7,44 @@
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
+pub mod laufwerk;
+pub use laufwerk::{geraet, laufwerk_von, LaufwerkInfo};
+
+/// Pfad verlustfrei als Bytes speichern (für die Datenbank).
+/// Linux: Rohbytes; Windows: UTF-16 (Little Endian).
+pub fn pfad_zu_bytes(p: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        p.as_os_str().as_bytes().to_vec()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        p.as_os_str().encode_wide().flat_map(|c| c.to_le_bytes()).collect()
+    }
+}
+
+/// Gegenstück zu `pfad_zu_bytes`.
+pub fn bytes_zu_pfad(b: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(b))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        PathBuf::from(std::ffi::OsString::from_wide(&w))
+    }
+}
+
+/// Pfadtrenner als Bytes in der Kodierung von `pfad_zu_bytes`.
+pub fn trenner_bytes() -> Vec<u8> {
+    pfad_zu_bytes(Path::new(std::path::MAIN_SEPARATOR_STR))
+}
+
 /// Ordner, in dem das Programm seine eigenen Daten ablegt
 /// (Datenbank ab M2, Einstellungen). Wird immer vom Scan ausgeschlossen [F15].
 pub fn datenordner() -> Option<PathBuf> {
@@ -36,7 +74,22 @@ pub fn standard_ausschluss_ordner() -> Vec<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        for p in ["/proc", "/sys", "/dev", "/run", "/snap", "/boot", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/var/lib", "/var/cache"] {
+        for p in [
+            "/proc",
+            "/sys",
+            "/dev",
+            "/run",
+            "/snap",
+            "/boot",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/lib",
+            "/lib64",
+            "/etc",
+            "/var/lib",
+            "/var/cache",
+        ] {
             v.push(PathBuf::from(p));
         }
     }
@@ -53,7 +106,7 @@ pub fn standard_ausschluss_namen() -> Vec<String> {
         "System Volume Information".into(),
         "lost+found".into(),
         ".Trash".into(),
-        ".Trash-*".into(), // z. B. .Trash-1000 unter Linux auf USB-Platten
+        ".Trash-*".into(),     // z. B. .Trash-1000 unter Linux auf USB-Platten
         "_Quarantaene".into(), // eigene Quarantäne [F15]
     ]
 }
@@ -129,6 +182,12 @@ mod tests {
         assert!(name_passt(".Trash-1000", ".Trash-*"));
         assert!(name_passt("$RECYCLE.BIN", "$RECYCLE.BIN"));
         assert!(!name_passt("Fotos", ".Trash-*"));
+    }
+
+    #[test]
+    fn pfad_bytes_rueckwaerts() {
+        let p = Path::new("Übersicht März/Datei ½.txt");
+        assert_eq!(bytes_zu_pfad(&pfad_zu_bytes(p)), p);
     }
 
     #[test]

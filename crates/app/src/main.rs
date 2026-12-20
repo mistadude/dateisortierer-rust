@@ -16,9 +16,5 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([700.0, 450.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        "Dateisortierer",
-        optionen,
-        Box::new(|cc| Ok(Box::new(oberflaeche::App::new(cc)))),
-    )
+    eframe::run_native("Dateisortierer", optionen, Box::new(|cc| Ok(Box::new(oberflaeche::App::new(cc)))))
 }

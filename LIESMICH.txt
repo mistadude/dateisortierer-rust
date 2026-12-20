@@ -1,11 +1,22 @@
-DATEISORTIERER – Version 0.1 (Meilenstein M1: Duplikatsuche, nur lesen)
-=========================================================================
+DATEISORTIERER – Version 0.2 (Meilenstein M2: Duplikatsuche mit Gedächtnis, nur lesen)
+=====================================================================================
 
 WAS DIESE VERSION KANN
 - Einen oder mehrere Ordner (auch ganze Laufwerke) nach Duplikaten durchsuchen.
 - Duplikate werden am INHALT erkannt, nicht am Namen.
 - Bericht anzeigen und als CSV (Excel) oder HTML speichern.
+- NEU in 0.2: Ergebnisse werden gespeichert. Eine erneute Suche liest nur
+  neue oder geänderte Dateien. Eine abgebrochene Suche kann mit
+  "Fortsetzen" weitergeführt werden. USB-Festplatten werden auch dann
+  wiedererkannt, wenn sie einen anderen Laufwerksbuchstaben bekommen.
+- "Tiefenprüfung" liest bei Bedarf trotzdem alles neu.
 - Diese Version VERÄNDERT KEINE DATEIEN. Sie liest nur.
+
+GESPEICHERTE DATEN
+Windows: %APPDATA%\Dateisortierer\dateisortierer.db
+Linux:   ~/.local/share/dateisortierer/dateisortierer.db
+Diese Datei darf gelöscht werden – dann beginnt das Programm ohne
+gespeicherte Ergebnisse.
 
 STARTEN
 Windows:  ZIP entpacken, im Ordner "Dateisortierer" Doppelklick auf

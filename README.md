@@ -8,8 +8,8 @@ ohne dass Daten verloren gehen. Optional mit lokaler KI zur Themen-Sortierung.
 
 | Meilenstein | Inhalt | Status |
 |---|---|---|
-| M1 | Oberfläche + Scannen + Duplikatbericht (nur lesen) | **in Arbeit / zum Test** |
-| M2 | Datenbank, Fortsetzen, erneuter Scan nur geänderter Dateien | offen |
+| M1 | Oberfläche + Scannen + Duplikatbericht (nur lesen) | erledigt (Linux getestet) |
+| M2 | Datenbank, Fortsetzen, erneuter Scan nur geänderter Dateien | **zum Test** |
 | M3 | Plan, Journal, Quarantäne, sicheres Verschieben | offen |
 | M4 | Sortieren nach Typ und Datum (inkl. EXIF) | offen |
 | M5 | Oberfläche für alle Funktionen | offen |
@@ -31,7 +31,8 @@ Repositorys). Hinweise zum Start: `LIESMICH.txt`.
 
 ```
 crates/kern        Fachlogik ohne Oberfläche (Scannen, Hashen, Duplikate, Berichte)
-crates/plattform   Windows/Linux-Besonderheiten
+crates/plattform   Windows/Linux-Besonderheiten (Laufwerkserkennung, Pfade)
+crates/datenbank   SQLite-Datenbank (fest eingebaut)
 crates/app         Programmstart und grafische Oberfläche (egui)
 werkzeuge/testdaten  Erzeugt Testordner mit Duplikaten, Umlauten usw.
 ```
