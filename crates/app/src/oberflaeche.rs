@@ -140,16 +140,20 @@ impl App {
         }
     }
 
-    fn starten(&mut self, ctx: &egui::Context) {
+    /// `tiefen`: Tiefenprüfung für DIESEN Durchlauf. "Fortsetzen" ruft immer
+    /// mit `false` auf – sonst würden bereits erarbeitete Ergebnisse verworfen.
+    fn starten(&mut self, ctx: &egui::Context, tiefen: bool) {
         let Some(db) = self.datenbank.clone() else { return };
         let opt = ScanOptionen {
             quellen: self.quellen.clone(),
             ausschluss_ordner: Vec::new(),
             leere_dateien_einbeziehen: self.leere_einbeziehen,
             datenbank: db,
-            tiefenpruefung: self.tiefenpruefung,
+            tiefenpruefung: tiefen,
         };
         self.unterbrochen = None;
+        // Tiefenprüfung gilt nur für einen Durchlauf, danach wieder aus.
+        self.tiefenpruefung = false;
         let (tx, rx) = mpsc::channel();
         let abbruch = Arc::new(AtomicBool::new(false));
         let abbruch_t = abbruch.clone();
@@ -234,7 +238,7 @@ impl App {
                         true,
                     ));
                 } else {
-                    self.starten(ctx);
+                    self.starten(ctx, false);
                     return;
                 }
             }
@@ -302,7 +306,8 @@ impl App {
         ui.add_space(6.0);
         let knopf = egui::Button::new(RichText::new("Duplikate suchen").size(16.0)).min_size(egui::vec2(200.0, 34.0));
         if ui.add_enabled(!self.quellen.is_empty() && self.datenbank.is_some(), knopf).clicked() {
-            self.starten(ctx);
+            let tiefen = self.tiefenpruefung;
+            self.starten(ctx, tiefen);
         }
     }
 

@@ -216,8 +216,10 @@ fn durchlauf(
         scan,
         &wurzeln,
     )?;
-    let bytes_ges: u64 = voll.iter().filter(|k| !k.vorhanden).map(|k| k.groesse).sum();
-    let mut bytes_erl: u64 = 0;
+    // Bereits früher geprüfte Dateien zählen als erledigt: Ein fortgesetzter
+    // Durchlauf beginnt in der Anzeige dort, wo er abgebrochen wurde [F4].
+    let bytes_ges: u64 = voll.iter().map(|k| k.groesse).sum();
+    let mut bytes_erl: u64 = voll.iter().filter(|k| k.vorhanden).map(|k| k.groesse).sum();
     let gesamt = voll.len() as u64;
     let mut paket = Paket::neu(db)?;
     for (n, k) in voll.iter().enumerate() {

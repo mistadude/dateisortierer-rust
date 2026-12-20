@@ -276,3 +276,41 @@ fn abgebrochener_lauf_wird_fortgesetzt() {
     assert!(e.dateien_uebernommen >= 2, "bereits geprüfte Dateien müssen übernommen werden");
     assert!(e.bytes_gelesen < 12 * 20 * 1024 * 1024, "es darf nicht alles neu gelesen werden");
 }
+
+#[test]
+fn abgebrochene_tiefenpruefung_wird_ohne_neubeginn_fortgesetzt() {
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    for i in 0..6u8 {
+        let inhalt = vec![i + 10; 20 * 1024 * 1024];
+        schreibe(&r.join(format!("a/{i}.bin")), &inhalt);
+        schreibe(&r.join(format!("b/{i}.bin")), &inhalt);
+    }
+    let mut opt = ScanOptionen { quellen: vec![r.to_path_buf()], datenbank: db_pfad(), ..Default::default() };
+    lauf(&opt); // erster vollständiger Durchlauf
+
+    // Tiefenprüfung, nach 4 Dateien abgebrochen
+    opt.tiefenpruefung = true;
+    let abbruch = AtomicBool::new(false);
+    let r1 = analysieren(&opt, &abbruch, &mut |f| {
+        if f.phase == kern::Phase::VollHash && f.dateien_erledigt >= 4 {
+            abbruch.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    assert_eq!(r1.unwrap_err(), kern::Fehlschlag::Abgebrochen);
+
+    // Fortsetzen (ohne Tiefenprüfung): Anzeige startet nicht bei 0
+    opt.tiefenpruefung = false;
+    let abbruch = AtomicBool::new(false);
+    let mut erste_anzeige: Option<(u64, u64)> = None;
+    let e = analysieren(&opt, &abbruch, &mut |f| {
+        if f.phase == kern::Phase::VollHash && erste_anzeige.is_none() {
+            erste_anzeige = Some((f.bytes_erledigt, f.bytes_gesamt));
+        }
+    })
+    .unwrap();
+    assert_eq!(e.gruppen.len(), 6);
+    let (erl, ges) = erste_anzeige.expect("Fortschritt im Vollvergleich");
+    assert!(erl >= 4 * 20 * 1024 * 1024, "Anzeige muss beim Stand des Abbruchs beginnen ({erl} von {ges})");
+    assert!(e.bytes_gelesen <= 8 * 20 * 1024 * 1024, "bereits geprüfte Dateien dürfen nicht erneut gelesen werden");
+}
