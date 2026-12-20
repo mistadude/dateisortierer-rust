@@ -277,7 +277,7 @@ fn durchlauf(
     // 5. Gruppen bilden und Hardlinks prüfen – mit frisch geöffneten Dateien,
     //    damit alle verglichenen Datei-IDs aus demselben Moment stammen [F17].
     let mut st = db.verbindung.prepare(
-        "SELECT vollhash, groesse, laufwerk_id, pfad, mtime_ns FROM dateien
+        "SELECT vollhash, groesse, laufwerk_id, pfad, mtime_ns, id FROM dateien
          WHERE zuletzt_gesehen = ?1 AND vollhash IN (SELECT vollhash FROM dateien
                WHERE zuletzt_gesehen = ?1 AND vollhash IS NOT NULL GROUP BY vollhash HAVING COUNT(*) > 1)
          ORDER BY vollhash, laufwerk_id, pfad",
@@ -290,13 +290,18 @@ fn durchlauf(
             r.get::<_, i64>(2)?,
             r.get::<_, Vec<u8>>(3)?,
             r.get::<_, Option<i64>>(4)?,
+            r.get::<_, i64>(5)?,
         ))
     })?;
     for z in zeilen {
-        let (h, groesse, lid, rel, mtime) = z?;
+        let (h, groesse, lid, rel, mtime, id) = z?;
         let Some(w) = wurzeln.get(&lid) else { continue };
-        let d =
-            Datei { pfad: w.join(plattform::bytes_zu_pfad(&rel)), groesse: groesse as u64, geaendert: ns_zeit(mtime) };
+        let d = Datei {
+            id: Some(id),
+            pfad: w.join(plattform::bytes_zu_pfad(&rel)),
+            groesse: groesse as u64,
+            geaendert: ns_zeit(mtime),
+        };
         match roh.last_mut() {
             Some((lh, _, v)) if *lh == h => v.push(d),
             _ => roh.push((h, groesse as u64, vec![d])),

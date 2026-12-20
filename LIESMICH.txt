@@ -1,22 +1,35 @@
-DATEISORTIERER – Version 0.2 (Meilenstein M2: Duplikatsuche mit Gedächtnis, nur lesen)
-=====================================================================================
+DATEISORTIERER – Version 0.3 (Meilenstein M3: Quarantäne)
+==========================================================
 
 WAS DIESE VERSION KANN
-- Einen oder mehrere Ordner (auch ganze Laufwerke) nach Duplikaten durchsuchen.
-- Duplikate werden am INHALT erkannt, nicht am Namen.
-- Bericht anzeigen und als CSV (Excel) oder HTML speichern.
-- NEU in 0.2: Ergebnisse werden gespeichert. Eine erneute Suche liest nur
-  neue oder geänderte Dateien. Eine abgebrochene Suche kann mit
-  "Fortsetzen" weitergeführt werden. USB-Festplatten werden auch dann
-  wiedererkannt, wenn sie einen anderen Laufwerksbuchstaben bekommen.
-- "Tiefenprüfung" liest bei Bedarf trotzdem alles neu.
-- Diese Version VERÄNDERT KEINE DATEIEN. Sie liest nur.
+- Einen oder mehrere Ordner (auch ganze Laufwerke) nach Duplikaten
+  durchsuchen. Duplikate werden am INHALT erkannt, nicht am Namen.
+- Ergebnisse werden gespeichert: Eine erneute Suche liest nur neue oder
+  geänderte Dateien; eine abgebrochene Suche kann fortgesetzt werden.
+- NEU: Je Duplikatgruppe wählen, welches Exemplar bleibt (Vorschlag: das
+  älteste). Die übrigen werden in eine QUARANTÄNE verschoben – nicht
+  gelöscht. Vorher zeigt eine Vorschau genau, was passiert; verschoben wird
+  erst nach Bestätigung.
+- NEU: "Quarantäne verwalten": Dateien zurückholen oder – nach
+  ausdrücklicher Bestätigung – endgültig löschen.
+- NEU: Wird das Programm während des Verschiebens beendet (Absturz,
+  Stromausfall, USB-Kabel gezogen), räumt es beim nächsten Start sauber auf.
+
+WO LIEGT DIE QUARANTÄNE?
+Immer auf demselben Laufwerk wie die Datei (dann ist Verschieben nur ein
+Umbenennen und geht schnell):
+  Windows:  z. B. E:\_Quarantaene\2026-12-20_0812\
+  Linux:    USB-Platte: /media/<name>/<Platte>/_Quarantaene/...
+            Systemplatte: ~/_Quarantaene/... (im Benutzerordner)
+Jede Quarantäne enthält eine Datei manifest.jsonl mit dem Ursprungsort
+jeder Datei.
 
 GESPEICHERTE DATEN
 Windows: %APPDATA%\Dateisortierer\dateisortierer.db
 Linux:   ~/.local/share/dateisortierer/dateisortierer.db
-Diese Datei darf gelöscht werden – dann beginnt das Programm ohne
-gespeicherte Ergebnisse.
+Diese Datei enthält auch das Protokoll aller Verschiebungen. Bitte nur
+löschen, wenn die Quarantäne leer ist – sonst geht die Möglichkeit zum
+Zurückholen verloren (die Dateien selbst bleiben erhalten).
 
 STARTEN
 Windows:  ZIP entpacken, im Ordner "Dateisortierer" Doppelklick auf
@@ -36,7 +49,8 @@ Linux (Terminal im Ordner "Dateisortierer"):
     ./testdaten ~/Schreibtisch
 Danach im Dateisortierer den neuen Ordner "Dateisortierer-Testdaten"
 auswählen und "Duplikate suchen" klicken. Das Hilfsprogramm zeigt an,
-welches Ergebnis zu erwarten ist.
+welches Ergebnis zu erwarten ist. Zum Ausprobieren der Quarantäne bitte
+nur diese Testdaten oder Kopien verwenden.
 
 RÜCKMELDUNG
 Bitte notieren: Betriebssystem, durchsuchter Ordner/Laufwerk

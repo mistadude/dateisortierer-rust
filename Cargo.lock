@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "datenbank",
@@ -679,7 +679,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "datenbank"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "kern"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -2266,7 +2266,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plattform"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "dunce",
  "windows-sys 0.61.2",
@@ -2788,7 +2788,7 @@ dependencies = [
 
 [[package]]
 name = "testdaten"
-version = "0.2.1"
+version = "0.3.0"
 
 [[package]]
 name = "thiserror"

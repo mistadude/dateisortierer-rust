@@ -16,3 +16,4 @@ chrono.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 datenbank.workspace = true
+plattform.workspace = true

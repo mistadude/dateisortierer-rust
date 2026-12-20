@@ -1,0 +1,20 @@
+SAMMELLISTE – kleine Verbesserungen
+===================================
+Regel (Auftraggeber, 20.12.2026): Kleine Verbesserungen bekommen keine eigene
+Zwischenversion, sondern werden mit dem nächsten Meilenstein eingebaut.
+
+Offen
+- [M4] Speicherort der Datenbank in den Einstellungen änderbar (z. B. für
+  den Betrieb ganz von einem USB-Stick). Aus Rückfrage vom 20.12.2026.
+- [M4] Behalten-Regel erweitern [F9]: bevorzugter Ordner, Namen wie
+  "Kopie von ...", "(1)" bevorzugt in die Quarantäne. Beobachtung M3: Bei
+  gleich alten Dateien entscheidet bisher der alphabetisch erste Pfad,
+  dadurch bleibt z. B. "Backup alt/..." statt "Fotos/...".
+- [M4] "Tatsächlich gelesen" kann größer als die Datenmenge sein (Anfang/
+  Ende und vollständiger Inhalt werden getrennt gezählt) – Anzeige erklären
+  oder nur einmal zählen.
+- [M5] Vorschau für sehr große Auswahl (100.000+ Dateien) im Hintergrund
+  berechnen, damit die Oberfläche nicht kurz stockt.
+
+Erledigt
+- 0.2.1: Fortsetzen beginnt in der Anzeige beim Stand des Abbruchs.

@@ -21,6 +21,8 @@ pub struct ScanOptionen {
 /// Eine erfasste Datei.
 #[derive(Debug, Clone)]
 pub struct Datei {
+    /// Eintrag in der Datenbank (falls vorhanden).
+    pub id: Option<i64>,
     pub pfad: PathBuf,
     pub groesse: u64,
     pub geaendert: Option<SystemTime>,
@@ -111,6 +113,7 @@ pub enum Phase {
     TeilHash,
     VollHash,
     Hardlinks,
+    Verschieben,
 }
 
 impl Phase {
@@ -120,6 +123,7 @@ impl Phase {
             Phase::TeilHash => "Schnellvergleich (Anfang und Ende der Dateien)",
             Phase::VollHash => "Vollständiger Inhaltsvergleich",
             Phase::Hardlinks => "Hardlinks prüfen",
+            Phase::Verschieben => "Dateien verschieben",
         }
     }
 }

@@ -10,6 +10,30 @@ use std::path::{Path, PathBuf};
 pub mod laufwerk;
 pub use laufwerk::{geraet, laufwerk_von, LaufwerkInfo};
 
+/// Liegen zwei Pfade auf demselben Laufwerk (Umbenennen statt Kopieren)?
+/// `b` darf noch nicht existieren – dann zählt der nächste vorhandene Ordner darüber.
+pub fn gleiches_laufwerk(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let ma = std::fs::metadata(a)?;
+    let mut basis = b;
+    let mb = loop {
+        match std::fs::metadata(basis) {
+            Ok(m) => break m,
+            Err(_) => match basis.parent() {
+                Some(p) => basis = p,
+                None => return Ok(false),
+            },
+        }
+    };
+    #[cfg(unix)]
+    {
+        Ok(geraet(&ma) == geraet(&mb))
+    }
+    #[cfg(windows)]
+    {
+        Ok(laufwerk_von(a, &ma)?.kennung == laufwerk_von(basis, &mb)?.kennung)
+    }
+}
+
 /// Pfad verlustfrei als Bytes speichern (für die Datenbank).
 /// Linux: Rohbytes; Windows: UTF-16 (Little Endian).
 pub fn pfad_zu_bytes(p: &Path) -> Vec<u8> {

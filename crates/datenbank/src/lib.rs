@@ -13,7 +13,7 @@ pub use rusqlite;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Aktuelle Schema-Version. Bei Änderungen erhöhen und Migration ergänzen.
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 pub struct Datenbank {
     pub verbindung: Connection,
@@ -26,6 +26,37 @@ pub struct ScanEintrag {
     pub start: i64,
     pub status: String,
     pub quellen: Vec<String>,
+}
+
+/// Ein Lauf, der Dateien verändert (Quarantäne, Rückgängig, Sortieren).
+#[derive(Debug, Clone)]
+pub struct LaufEintrag {
+    pub id: i64,
+    pub art: String,
+    pub start: i64,
+    pub status: String,
+    pub bezug: Option<i64>,
+    /// Abgeschlossene Aktionen und deren Datenmenge.
+    pub anzahl: u64,
+    pub bytes: u64,
+    pub fehler: u64,
+}
+
+/// Eine Aktion im Journal.
+#[derive(Debug, Clone)]
+pub struct AktionEintrag {
+    pub id: i64,
+    pub lauf_id: i64,
+    pub nr: i64,
+    pub art: String,
+    pub quelle: Vec<u8>,
+    pub ziel: Vec<u8>,
+    pub datei_id: Option<i64>,
+    pub groesse: u64,
+    pub mtime_ns: Option<i64>,
+    pub hash: Option<String>,
+    pub zustand: String,
+    pub fehler: Option<String>,
 }
 
 /// Bekannte Daten zu einer Datei aus einem früheren Durchlauf.
@@ -57,6 +88,51 @@ impl Datenbank {
         if version >= SCHEMA_VERSION {
             return Ok(());
         }
+        if version < 1 {
+            self.schema_v1()?;
+        }
+        if version < 2 {
+            self.schema_v2()?;
+        }
+        Ok(())
+    }
+
+    /// Version 2 (M3): Läufe und Aktions-Journal [S3, S8].
+    fn schema_v2(&self) -> rusqlite::Result<()> {
+        self.verbindung.execute_batch(
+            "BEGIN;
+            CREATE TABLE IF NOT EXISTS laeufe (
+                id     INTEGER PRIMARY KEY,
+                art    TEXT NOT NULL,      -- quarantaene | rueckgaengig | sortieren
+                start  INTEGER NOT NULL,
+                ende   INTEGER,
+                status TEXT NOT NULL,      -- laeuft | fertig | mit_fehlern | abgebrochen
+                                           -- | rueckgaengig_gemacht | geleert
+                bezug  INTEGER             -- bei rueckgaengig: der zurückgedrehte Lauf
+            );
+            CREATE TABLE IF NOT EXISTS aktionen (
+                id       INTEGER PRIMARY KEY,
+                lauf_id  INTEGER NOT NULL REFERENCES laeufe(id),
+                nr       INTEGER NOT NULL,
+                art      TEXT NOT NULL,    -- umbenennen | kopieren
+                quelle   BLOB NOT NULL,    -- absoluter Pfad
+                ziel     BLOB NOT NULL,    -- absoluter Pfad
+                datei_id INTEGER,          -- dateien.id, falls bekannt
+                groesse  INTEGER NOT NULL,
+                mtime_ns INTEGER,
+                hash     TEXT,
+                zustand  TEXT NOT NULL,    -- geplant | reserviert | kopiert | abgeschlossen
+                                           -- | zurueckgerollt | fehler | uebersprungen
+                fehler   TEXT
+            );
+            CREATE INDEX IF NOT EXISTS i_aktionen_lauf ON aktionen (lauf_id);
+            CREATE INDEX IF NOT EXISTS i_aktionen_zustand ON aktionen (zustand);
+            PRAGMA user_version = 2;
+            COMMIT;",
+        )
+    }
+
+    fn schema_v1(&self) -> rusqlite::Result<()> {
         self.verbindung.execute_batch(
             "BEGIN;
             CREATE TABLE IF NOT EXISTS laufwerke (
@@ -240,6 +316,156 @@ impl Datenbank {
              AND (pfad = ?3 OR substr(pfad, 1, ?4) = ?5)",
             params![laufwerk, scan, praefix, mit_trenner.len() as i64, mit_trenner],
         )
+    }
+
+    /// Laufwerk-id und Wurzel einer Datei.
+    pub fn datei_laufwerk(&self, datei_id: i64) -> rusqlite::Result<Option<(i64, Vec<u8>)>> {
+        self.verbindung
+            .query_row(
+                "SELECT l.id, l.wurzel FROM dateien d JOIN laufwerke l ON l.id = d.laufwerk_id WHERE d.id = ?1",
+                [datei_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Datei wurde auf demselben Laufwerk verschoben: Pfad anpassen,
+    /// Hashes bleiben erhalten (Architektur 6.2).
+    pub fn datei_umbenannt(&self, datei_id: i64, neuer_rel: &[u8]) -> rusqlite::Result<()> {
+        // Falls am Ziel schon ein (veralteter) Eintrag existiert, diesen entfernen.
+        self.verbindung.execute(
+            "DELETE FROM dateien WHERE id <> ?1 AND pfad = ?2
+             AND laufwerk_id = (SELECT laufwerk_id FROM dateien WHERE id = ?1)",
+            params![datei_id, neuer_rel],
+        )?;
+        self.verbindung.execute("UPDATE dateien SET pfad = ?1 WHERE id = ?2", params![neuer_rel, datei_id])?;
+        Ok(())
+    }
+
+    pub fn datei_entfernen(&self, datei_id: i64) -> rusqlite::Result<()> {
+        self.verbindung.execute("DELETE FROM dateien WHERE id = ?1", [datei_id])?;
+        Ok(())
+    }
+
+    // ------------------------------------------------- Läufe und Journal --
+
+    pub fn lauf_beginnen(&self, art: &str, bezug: Option<i64>) -> rusqlite::Result<i64> {
+        self.verbindung.execute(
+            "INSERT INTO laeufe (art, start, status, bezug) VALUES (?1, ?2, 'laeuft', ?3)",
+            params![art, jetzt(), bezug],
+        )?;
+        Ok(self.verbindung.last_insert_rowid())
+    }
+
+    pub fn lauf_status(&self, id: i64, status: &str) -> rusqlite::Result<()> {
+        self.verbindung
+            .execute("UPDATE laeufe SET status = ?1, ende = ?2 WHERE id = ?3", params![status, jetzt(), id])?;
+        Ok(())
+    }
+
+    pub fn laeufe(&self) -> rusqlite::Result<Vec<LaufEintrag>> {
+        let mut st = self.verbindung.prepare(
+            "SELECT l.id, l.art, l.start, l.status, l.bezug,
+                    (SELECT COUNT(*) FROM aktionen a WHERE a.lauf_id = l.id AND a.zustand = 'abgeschlossen'),
+                    (SELECT COALESCE(SUM(groesse), 0) FROM aktionen a WHERE a.lauf_id = l.id AND a.zustand = 'abgeschlossen'),
+                    (SELECT COUNT(*) FROM aktionen a WHERE a.lauf_id = l.id AND a.zustand = 'fehler')
+             FROM laeufe l ORDER BY l.id DESC",
+        )?;
+        let v = st
+            .query_map([], |r| {
+                Ok(LaufEintrag {
+                    id: r.get(0)?,
+                    art: r.get(1)?,
+                    start: r.get(2)?,
+                    status: r.get(3)?,
+                    bezug: r.get(4)?,
+                    anzahl: r.get::<_, i64>(5)? as u64,
+                    bytes: r.get::<_, i64>(6)? as u64,
+                    fehler: r.get::<_, i64>(7)? as u64,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn aktion_anlegen(
+        &self,
+        lauf: i64,
+        nr: i64,
+        art: &str,
+        quelle: &[u8],
+        ziel: &[u8],
+        datei_id: Option<i64>,
+        groesse: u64,
+        mtime_ns: Option<i64>,
+        hash: Option<&str>,
+    ) -> rusqlite::Result<i64> {
+        self.verbindung
+            .prepare_cached(
+                "INSERT INTO aktionen (lauf_id, nr, art, quelle, ziel, datei_id, groesse, mtime_ns, hash, zustand)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'geplant')",
+            )?
+            .execute(params![lauf, nr, art, quelle, ziel, datei_id, groesse as i64, mtime_ns, hash])?;
+        Ok(self.verbindung.last_insert_rowid())
+    }
+
+    /// Zustand einer Aktion setzen (sofort festgeschrieben, außer in einer
+    /// offenen Transaktion).
+    pub fn aktion_zustand(
+        &self,
+        id: i64,
+        zustand: &str,
+        ziel: Option<&[u8]>,
+        fehler: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        self.verbindung
+            .prepare_cached("UPDATE aktionen SET zustand = ?1, ziel = COALESCE(?2, ziel), fehler = ?3 WHERE id = ?4")?
+            .execute(params![zustand, ziel, fehler, id])?;
+        Ok(())
+    }
+
+    fn aktionen_abfrage(&self, bedingung: &str, p: impl rusqlite::Params) -> rusqlite::Result<Vec<AktionEintrag>> {
+        let sql = format!(
+            "SELECT id, lauf_id, nr, art, quelle, ziel, datei_id, groesse, mtime_ns, hash, zustand, fehler
+             FROM aktionen WHERE {bedingung} ORDER BY lauf_id, nr"
+        );
+        let mut st = self.verbindung.prepare(&sql)?;
+        let v = st
+            .query_map(p, |r| {
+                Ok(AktionEintrag {
+                    id: r.get(0)?,
+                    lauf_id: r.get(1)?,
+                    nr: r.get(2)?,
+                    art: r.get(3)?,
+                    quelle: r.get(4)?,
+                    ziel: r.get(5)?,
+                    datei_id: r.get(6)?,
+                    groesse: r.get::<_, i64>(7)? as u64,
+                    mtime_ns: r.get(8)?,
+                    hash: r.get(9)?,
+                    zustand: r.get(10)?,
+                    fehler: r.get(11)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    pub fn aktionen_von(&self, lauf: i64) -> rusqlite::Result<Vec<AktionEintrag>> {
+        self.aktionen_abfrage("lauf_id = ?1", [lauf])
+    }
+
+    /// Aktionen, die bei einem Absturz mitten in der Ausführung waren.
+    pub fn offene_aktionen(&self) -> rusqlite::Result<Vec<AktionEintrag>> {
+        self.aktionen_abfrage("zustand IN ('reserviert', 'kopiert')", [])
+    }
+
+    /// Läufe, die beim Absturz noch liefen.
+    pub fn laufende_laeufe(&self) -> rusqlite::Result<Vec<i64>> {
+        let mut st = self.verbindung.prepare("SELECT id FROM laeufe WHERE status = 'laeuft'")?;
+        let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+        Ok(v)
     }
 
     pub fn anfangen(&self) -> rusqlite::Result<()> {
