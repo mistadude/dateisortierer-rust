@@ -275,6 +275,10 @@ pub fn zusammenfuehren(m: &crate::regeln::Bildmerkmale, a: &Anteile) -> Urteil {
         };
         return Urteil::Sprachmodell(ersatz);
     }
+    if a.sonstiges >= 0.6 && !m.name_screenshot && m.kamera.is_none() {
+        // Grafik, Zeichnung, Logo, Muster: keins der Themen
+        return Urteil::Fertig(Befund::unklar(2, format!("Grafik/Zeichnung ({} %)", pz(a.sonstiges))));
+    }
     if m.name_screenshot && a.bildschirm >= 0.2 {
         return Urteil::Fertig(Befund::neu(
             Thema::Screenshot,

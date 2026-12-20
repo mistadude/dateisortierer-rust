@@ -59,7 +59,7 @@ screenshot = Bildschirmfoto/Screenshot vom Computer oder Handy, App, Webseite, C
 foto = selbst aufgenommenes Foto: Personen, Landschaft, Tiere, Essen, Gegenstände, Gebäude\n\
 rechnung = Rechnung, Quittung, Kassenbon (auch englisch: invoice, receipt, bill)\n\
 vertrag = Vertrag oder Vereinbarung (auch englisch: contract, agreement)\n\
-unklar = nichts davon oder nicht erkennbar";
+unklar = nichts davon: Grafik, Zeichnung, Muster, Logo, Symbol oder nicht erkennbar";
 
 const TEXT_FRAGE: &str = "Ist dieses Dokument eine Rechnung oder ein Vertrag? Antworte mit genau einem Wort:\n\
 rechnung = Rechnung, Quittung, Kassenbon, Gutschrift (auch englisch: invoice, receipt, bill)\n\

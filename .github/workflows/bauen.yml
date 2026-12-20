@@ -20,6 +20,11 @@ on:
 permissions:
   contents: write
 
+# Neuer Push auf denselben Zweig bricht den vorigen Bau ab
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   bauen:
     strategy:
@@ -69,6 +74,26 @@ jobs:
 
       - name: Programm bauen
         run: cargo build --release -p app -p testdaten
+
+      # KI unter Windows mit echten Modellen prüfen (Modelle aus dem
+      # Zwischenspeicher des Jobs "modelle"; fehlen sie, entfällt der Test)
+      - name: Modelle aus dem Zwischenspeicher (Windows)
+        if: matrix.name == 'windows'
+        id: modelle
+        uses: actions/cache/restore@v4
+        with:
+          path: modelle
+          key: ki-modelle-${{ hashFiles('werkzeuge/ki/modelle_holen.py') }}
+          enableCrossOsArchive: true
+
+      - name: KI mit echten Modellen testen (Windows)
+        if: matrix.name == 'windows' && steps.modelle.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          pip install --quiet pillow reportlab
+          python werkzeuge/ki/testbilder.py ki-test
+          export DATEISORTIERER_MODELLE="$PWD/modelle" KI_TESTBILDER="$PWD/ki-test"
+          cargo test --release -p ki --test ablauf -- --nocapture mit_modellen
 
       - name: Paket packen (Windows)
         if: matrix.name == 'windows'
@@ -125,6 +150,7 @@ jobs:
         with:
           path: modelle
           key: ki-modelle-${{ hashFiles('werkzeuge/ki/modelle_holen.py') }}
+          enableCrossOsArchive: true
 
       - name: Modelle laden (Hugging Face)
         run: |

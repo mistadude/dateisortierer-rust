@@ -136,11 +136,13 @@ fn ohne_modelle_nur_regeln() {
     assert!(erg.warnungen.iter().any(|w| w.contains("Bildmodell nicht gefunden")));
 
     assert_eq!(plan.aktionen.len(), 6, "{:#?}", plan.aktionen);
+    // Windows: Kurznamen (RUNNER~1) -> normalisiert vergleichen
+    let bn = plattform::normalisieren(b).unwrap();
     let ziel = |n: &str| plan.aktionen.iter().find(|a| a.quelle.ends_with(n)).map(|a| a.ziel.clone()).unwrap();
     assert!(ziel("IMG_0001.jpg").ends_with("Fotos/Eigene Fotos/2021/08/IMG_0001.jpg"));
-    assert!(ziel("bild.png").starts_with(b.join("Fotos/Screenshots")));
-    assert!(ziel("doc2.docx").starts_with(b.join("Dokumente/Verträge")));
-    assert_eq!(ziel("doc2.docx").parent().unwrap().parent().unwrap(), b.join("Dokumente/Verträge"));
+    assert!(ziel("bild.png").starts_with(bn.join("Fotos/Screenshots")));
+    assert!(ziel("doc2.docx").starts_with(bn.join("Dokumente/Verträge")));
+    assert_eq!(ziel("doc2.docx").parent().unwrap().parent().unwrap(), bn.join("Dokumente/Verträge"));
 
     // Nutzer lässt einen Vorschlag weg -> wird gemerkt, nicht erneut vorgeschlagen
     let mut plan = plan;
