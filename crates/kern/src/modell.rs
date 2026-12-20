@@ -115,6 +115,12 @@ pub enum Phase {
     Hardlinks,
     Verschieben,
     Planen,
+    /// KI: schnelle Regeln (Kamera-Daten, Namen, Stichwörter) [F28]
+    KiRegeln,
+    /// KI: Bildmodell [F28]
+    KiBild,
+    /// KI: Sprachmodell [F28]
+    KiSprache,
 }
 
 impl Phase {
@@ -126,6 +132,9 @@ impl Phase {
             Phase::Hardlinks => "Hardlinks prüfen",
             Phase::Verschieben => "Dateien verschieben",
             Phase::Planen => "Vorschau wird erstellt (Dateien und Aufnahmedaten lesen)",
+            Phase::KiRegeln => "KI: schnelle Erkennung (Kamera-Daten, Namen, Text der Dokumente)",
+            Phase::KiBild => "KI: Bilder prüfen (Bildmodell)",
+            Phase::KiSprache => "KI: unklare Dateien prüfen (Sprachmodell)",
         }
     }
 }

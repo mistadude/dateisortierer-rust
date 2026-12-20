@@ -1,8 +1,10 @@
 # Baut und testet den Dateisortierer automatisch für Windows und Linux.
 # - Bei jedem Hochladen (push): Tests + fertige Programme als "Artifacts"
+# - Job "modelle": lädt die KI-Modelle (zwischengespeichert), testet die
+#   KI damit und legt die Modelle als ZIP-Dateien ab (Ordner "modelle").
 # - Bei einem Release (auf GitHub: "Releases" -> "Draft a new release",
-#   Tag z. B. v0.1.0): ZIP (Windows) und tar.gz (Linux) werden automatisch
-#   an das Release angehängt.
+#   Tag z. B. v0.1.0): ZIP (Windows), tar.gz (Linux) und die Modell-ZIPs
+#   werden automatisch an das Release angehängt.
 
 name: Bauen und testen
 
@@ -31,6 +33,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
+      # KI-Bibliothek (llama.cpp) für Prozessoren mit AVX2 übersetzen; das
+      # Programm selbst läuft auch ohne, prüft das vor dem Laden.
+      GGML_AVX: "ON"
+      GGML_AVX2: "ON"
+      GGML_FMA: "ON"
+      GGML_F16C: "ON"
+      GGML_BMI2: "ON"
+      GGML_SSE42: "ON"
     steps:
       - uses: actions/checkout@v4
 
@@ -47,7 +57,9 @@ jobs:
       - name: Windows - C-Laufzeit fest einbinden (keine fehlenden DLLs)
         if: matrix.name == 'windows'
         shell: bash
-        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+        run: |
+          echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+          echo "LLAMA_STATIC_CRT=1" >> "$GITHUB_ENV"
 
       - name: Tests
         run: cargo test --workspace
@@ -83,3 +95,80 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Dateisortierer-${{ matrix.name }}.*
+
+  modelle:
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TERM_COLOR: always
+      GGML_AVX: "ON"
+      GGML_AVX2: "ON"
+      GGML_FMA: "ON"
+      GGML_F16C: "ON"
+      GGML_BMI2: "ON"
+      GGML_SSE42: "ON"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust installieren
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Zwischenspeicher für schnellere Builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: modelle
+
+      - name: Zwischenspeicher für die Modelle
+        uses: actions/cache@v4
+        with:
+          path: modelle
+          key: ki-modelle-${{ hashFiles('werkzeuge/ki/modelle_holen.py') }}
+
+      - name: Modelle laden (Hugging Face)
+        run: |
+          pip install --quiet safetensors numpy blake3
+          python3 werkzeuge/ki/modelle_holen.py modelle
+          ls -la modelle modelle/*
+
+      - name: Testdateien erzeugen
+        run: |
+          pip install --quiet pillow reportlab
+          python3 werkzeuge/ki/testbilder.py ki-test
+
+      - name: KI mit echten Modellen testen
+        env:
+          DATEISORTIERER_MODELLE: ${{ github.workspace }}/modelle
+          KI_TESTBILDER: ${{ github.workspace }}/ki-test
+        run: |
+          set -o pipefail
+          cargo test --release -p ki --test ablauf -- --nocapture mit_modellen 2>&1 | tee ki-test.txt
+
+      - name: Modelle packen
+        if: always()
+        run: |
+          mkdir -p paket && cd paket && ln -sfn ../modelle modelle
+          zip -q -r -0 ../Dateisortierer-modelle-bild.zip modelle/modelle.json modelle/LIZENZEN.txt modelle/siglip2-base
+          zip -q -r -0 ../Dateisortierer-modelle-schnell.zip modelle/modelle.json modelle/LIZENZEN.txt modelle/qwen3.5-0.8b
+          zip -q -r -0 ../Dateisortierer-modelle-gruendlich.zip modelle/modelle.json modelle/LIZENZEN.txt modelle/qwen3.5-2b
+          cd .. && ls -la Dateisortierer-modelle-*.zip
+
+      - name: Testprotokoll ablegen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KI-Testprotokoll
+          path: ki-test.txt
+
+      - name: Modelle als Artifact ablegen
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dateisortierer-modelle
+          path: Dateisortierer-modelle-*.zip
+          compression-level: 0
+          retention-days: 30
+
+      - name: Modelle an das Release hängen (nur bei Versions-Tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Dateisortierer-modelle-*.zip

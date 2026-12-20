@@ -1,0 +1,28 @@
+[package]
+name = "ki"
+description = "Themen-Erkennung mit lokaler KI (M6): Regeln, Bildmodell, Sprachmodell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kern.workspace = true
+plattform.workspace = true
+datenbank.workspace = true
+blake3.workspace = true
+walkdir.workspace = true
+chrono.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+kamadak-exif = "0.6"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+pdf-extract = "0.9"
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["mtmd", "sampler"] }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -27,6 +27,8 @@ pub enum LaufArt {
     Quarantaene,
     Rueckgaengig,
     Sortieren,
+    /// Themen-Sortierung mit KI (M6) [F24-F26]
+    Themen,
 }
 
 impl LaufArt {
@@ -35,6 +37,7 @@ impl LaufArt {
             LaufArt::Quarantaene => "quarantaene",
             LaufArt::Rueckgaengig => "rueckgaengig",
             LaufArt::Sortieren => "sortieren",
+            LaufArt::Themen => "themen",
         }
     }
 }
@@ -642,7 +645,7 @@ pub fn ausfuehren(
             db.lauf_status(b, "rueckgaengig_gemacht")?;
         }
     }
-    if plan.art == LaufArt::Sortieren && !abgebrochen {
+    if matches!(plan.art, LaufArt::Sortieren | LaufArt::Themen) && !abgebrochen {
         for q in &plan.aufraeumen {
             bericht.ordner_entfernt += leere_ordner_entfernen(q, &plan.zielordner);
         }
@@ -875,6 +878,7 @@ pub fn fortsetzen_planen(datenbank: &Path, lauf: i64) -> Result<Plan, Fehlschlag
     let art = match db.laeufe()?.into_iter().find(|l| l.id == lauf).map(|l| l.art).as_deref() {
         Some("quarantaene") => LaufArt::Quarantaene,
         Some("rueckgaengig") => LaufArt::Rueckgaengig,
+        Some("themen") => LaufArt::Themen,
         _ => LaufArt::Sortieren,
     };
     let mut aktionen = Vec::new();
@@ -928,7 +932,7 @@ pub fn verlauf(datenbank: &Path) -> Result<Vec<(LaufEintrag, String)>, Fehlschla
     Ok(db
         .laeufe()?
         .into_iter()
-        .filter(|l| l.art == "sortieren" && l.anzahl > 0 && l.status != "rueckgaengig_gemacht")
+        .filter(|l| (l.art == "sortieren" || l.art == "themen") && l.anzahl > 0 && l.status != "rueckgaengig_gemacht")
         .map(|l| {
             let t = chrono::DateTime::from_timestamp(l.start, 0)
                 .map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string())

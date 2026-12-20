@@ -1,7 +1,8 @@
 //! Dateisortierer – Programmstart.
 //!
 //! Ohne Argumente startet die grafische Oberfläche (N8).
-//! Die Kommandozeile (N7) folgt später als Nebenfunktion.
+//! Intern startet sich das Programm selbst als Hilfsprozess, um PDF-Text
+//! geschützt und mit Zeitlimit zu lesen (KI, F27).
 
 // Unter Windows kein schwarzes Konsolenfenster beim Doppelklick.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -9,6 +10,13 @@
 mod oberflaeche;
 
 fn main() -> eframe::Result<()> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.len() == 3 && args[1] == ki::text::PDF_ARGUMENT {
+        std::process::exit(ki::text::hilfsprozess(std::path::Path::new(&args[2])));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        ki::text::hilfsprogramm_setzen(exe);
+    }
     let optionen = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Dateisortierer")

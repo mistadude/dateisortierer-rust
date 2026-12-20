@@ -13,7 +13,20 @@ pub use rusqlite;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Aktuelle Schema-Version. Bei Änderungen erhöhen und Migration ergänzen.
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
+
+/// Ein gespeichertes KI-Ergebnis [F26].
+#[derive(Debug, Clone, PartialEq)]
+pub struct KiEintrag {
+    /// "screenshot", "foto", "rechnung", "vertrag" oder "unklar"
+    pub thema: String,
+    pub sicherheit: f64,
+    /// 1 = Regeln, 2 = Bildmodell, 3 = Sprachmodell
+    pub stufe: i64,
+    /// Kennung des Sprachmodells, das beteiligt war ("" = keins)
+    pub modell: String,
+    pub grund: String,
+}
 
 pub struct Datenbank {
     pub verbindung: Connection,
@@ -105,7 +118,67 @@ impl Datenbank {
                 COMMIT;",
             )?;
         }
+        if version < 4 {
+            // KI-Ergebnisse [F26]. Schlüssel: Name, Größe, Änderungszeit –
+            // bleibt beim Verschieben gültig, ohne den Pfad nachzuführen.
+            self.verbindung.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS ki_ergebnisse (
+                    name       BLOB    NOT NULL,
+                    groesse    INTEGER NOT NULL,
+                    mtime_ns   INTEGER NOT NULL,
+                    thema      TEXT    NOT NULL,
+                    sicherheit REAL    NOT NULL,
+                    stufe      INTEGER NOT NULL,
+                    modell     TEXT    NOT NULL,
+                    grund      TEXT    NOT NULL,
+                    zeit       INTEGER NOT NULL,
+                    PRIMARY KEY (name, groesse, mtime_ns)
+                );
+                PRAGMA user_version = 4;
+                COMMIT;",
+            )?;
+        }
         Ok(())
+    }
+
+    // --------------------------------------------------- KI-Ergebnisse --
+
+    /// Gespeichertes KI-Ergebnis einer Datei [F26].
+    pub fn ki_ergebnis(&self, name: &[u8], groesse: u64, mtime_ns: i64) -> rusqlite::Result<Option<KiEintrag>> {
+        self.verbindung
+            .query_row(
+                "SELECT thema, sicherheit, stufe, modell, grund FROM ki_ergebnisse
+                 WHERE name = ?1 AND groesse = ?2 AND mtime_ns = ?3",
+                params![name, groesse as i64, mtime_ns],
+                |r| {
+                    Ok(KiEintrag {
+                        thema: r.get(0)?,
+                        sicherheit: r.get(1)?,
+                        stufe: r.get(2)?,
+                        modell: r.get(3)?,
+                        grund: r.get(4)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    pub fn ki_speichern(&self, name: &[u8], groesse: u64, mtime_ns: i64, e: &KiEintrag) -> rusqlite::Result<()> {
+        self.verbindung.execute(
+            "INSERT INTO ki_ergebnisse (name, groesse, mtime_ns, thema, sicherheit, stufe, modell, grund, zeit)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(name, groesse, mtime_ns) DO UPDATE SET thema = excluded.thema,
+                 sicherheit = excluded.sicherheit, stufe = excluded.stufe, modell = excluded.modell,
+                 grund = excluded.grund, zeit = excluded.zeit",
+            params![name, groesse as i64, mtime_ns, e.thema, e.sicherheit, e.stufe, e.modell, e.grund, jetzt()],
+        )?;
+        Ok(())
+    }
+
+    /// Alle KI-Ergebnisse löschen (z. B. nach Modellwechsel gewünscht).
+    pub fn ki_vergessen(&self) -> rusqlite::Result<usize> {
+        self.verbindung.execute("DELETE FROM ki_ergebnisse", [])
     }
 
     // ---------------------------------------------------- Einstellungen --

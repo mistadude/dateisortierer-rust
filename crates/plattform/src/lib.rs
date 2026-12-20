@@ -18,6 +18,46 @@ pub fn programmordner() -> Option<PathBuf> {
     exe.parent().map(Path::to_path_buf)
 }
 
+/// Arbeitsspeicher des Rechners in Bytes: (gesamt, verfügbar) – für die
+/// Modell-Empfehlung [F30].
+pub fn arbeitsspeicher() -> Option<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: Struktur mit gesetzter Länge, Zeiger gültig.
+        let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 {
+            return None;
+        }
+        Some((m.ullTotalPhys, m.ullAvailPhys))
+    }
+    #[cfg(not(windows))]
+    {
+        let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let wert = |name: &str| -> Option<u64> {
+            let z = t.lines().find(|z| z.starts_with(name))?;
+            z.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb * 1024)
+        };
+        Some((wert("MemTotal:")?, wert("MemAvailable:").unwrap_or(0)))
+    }
+}
+
+/// Kann der Prozessor das Sprachmodell ausführen? Die eingebaute
+/// KI-Bibliothek ist für AVX2/FMA übersetzt (Prozessoren ab etwa 2013) [N16].
+pub fn prozessor_ki_tauglich() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+            && std::arch::is_x86_feature_detected!("f16c")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        true
+    }
+}
+
 /// Freier Speicherplatz (für den Nutzer verfügbar) auf dem Laufwerk von `pfad` [S5].
 /// `pfad` darf noch nicht existieren – dann zählt der nächste vorhandene Ordner.
 pub fn freier_platz(pfad: &Path) -> std::io::Result<u64> {
