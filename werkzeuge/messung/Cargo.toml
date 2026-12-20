@@ -1,0 +1,11 @@
+[package]
+name = "messung"
+description = "Leistungsmessung (N5): erzeugt viele Testdateien und misst Suche und Sortier-Vorschau"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+kern.workspace = true
+blake3.workspace = true

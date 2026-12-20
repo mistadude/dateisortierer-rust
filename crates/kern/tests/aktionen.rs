@@ -36,7 +36,11 @@ fn suchen(u: &Umgebung) -> kern::Ergebnis {
 }
 
 fn alle_mit_standard(e: &kern::Ergebnis) -> Vec<Auswahl> {
-    e.gruppen.iter().enumerate().map(|(i, g)| Auswahl { gruppe: i, behalten: aktionen::standard_behalten(g) }).collect()
+    e.gruppen
+        .iter()
+        .enumerate()
+        .map(|(i, g)| Auswahl { gruppe: i, behalten: aktionen::standard_behalten(g, &[]) })
+        .collect()
 }
 
 fn ausfuehren(u: &Umgebung, plan: &Plan) -> aktionen::LaufBericht {
@@ -127,7 +131,7 @@ fn aeltestes_exemplar_wird_behalten() {
     fs::File::options().write(true).open(u.daten.join("alt.txt")).unwrap().set_modified(alt).unwrap();
     let e = suchen(&u);
     let g = &e.gruppen[0];
-    let i = aktionen::standard_behalten(g);
+    let i = aktionen::standard_behalten(g, &[]);
     assert!(g.exemplare[i].datei.pfad.ends_with("alt.txt"));
 }
 
@@ -158,6 +162,7 @@ fn nie_ueberschreiben_und_kopieren_ueber_laufwerke() {
         zielordner: vec![],
         bezug: None,
         aufraeumen: vec![],
+        fortsetzung_von: None,
     };
     let b = ausfuehren(&u, &plan);
     assert_eq!(b.erfolgreich, 1, "{:?}", b.fehler);
@@ -308,6 +313,7 @@ fn sortieren(u: &Umgebung, kopieren: bool, leere: bool) -> Plan {
         aufnahmedatum: true,
         leere_ordner_entfernen: leere,
         datenbank: u.db.clone(),
+        ausschluss_ordner: vec![],
     };
     kern::sortieren::planen(&opt, &AtomicBool::new(false), &mut |_| {}).unwrap()
 }
@@ -430,4 +436,70 @@ fn speicherort_umziehen() {
     fs::remove_file(&ziel).unwrap();
     let _ = fs::remove_file(ziel.with_extension("db-wal"));
     let _ = fs::remove_file(ziel.with_extension("db-shm"));
+}
+
+// ------------------------------------------------------------- M5 ---
+
+#[test]
+fn bevorzugter_ordner_wird_behalten() {
+    let u = umgebung();
+    schreibe(&u.daten.join("Archiv/a.jpg"), b"x");
+    schreibe(&u.daten.join("Fotos/Kopie von a.jpg"), b"x");
+    let e = suchen(&u);
+    let g = &e.gruppen[0];
+    let ohne = aktionen::standard_behalten(g, &[]);
+    assert!(g.exemplare[ohne].datei.pfad.ends_with("Archiv/a.jpg"));
+    let fotos = plattform::normalisieren(&u.daten.join("Fotos")).unwrap();
+    let mit = aktionen::standard_behalten(g, &[fotos]);
+    assert!(g.exemplare[mit].datei.pfad.ends_with("Fotos/Kopie von a.jpg"), "bevorzugter Ordner geht vor");
+}
+
+#[test]
+fn ausgeschlossene_ordner_werden_nicht_sortiert() {
+    let u = umgebung();
+    schreibe(&u.daten.join("Privat/geheim.txt"), b"x");
+    schreibe(&u.daten.join("Sonst/notiz.txt"), b"y");
+    let opt = kern::sortieren::SortOptionen {
+        quellen: vec![u.daten.clone()],
+        ziel: kern::sortieren::Ziel::JeQuelle("Sortiert".into()),
+        kopieren: false,
+        aufnahmedatum: true,
+        leere_ordner_entfernen: false,
+        datenbank: u.db.clone(),
+        ausschluss_ordner: vec![u.daten.join("Privat")],
+    };
+    let plan = kern::sortieren::planen(&opt, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!(plan.aktionen.len(), 1);
+    assert!(plan.aktionen[0].quelle.ends_with("Sonst/notiz.txt"));
+}
+
+#[test]
+fn unterbrochener_lauf_wird_angehalten_und_fortgesetzt() {
+    let u = umgebung();
+    schreibe(&u.daten.join("a/1.txt"), b"eins");
+    schreibe(&u.daten.join("b/2.txt"), b"zwei");
+    schreibe(&u.daten.join("c/3.txt"), b"drei");
+    let plan = sortieren(&u, false, false);
+    assert_eq!(plan.aktionen.len(), 3);
+    // "Laufwerk getrennt": Ordner der zweiten Datei verschwindet kurz
+    let zweite = plan.aktionen[1].quelle.clone();
+    let ordner = zweite.parent().unwrap().to_path_buf();
+    let versteck = u.quarantaene_basis.join("versteck");
+    fs::rename(&ordner, &versteck).unwrap();
+    let b = ausfuehren(&u, &plan);
+    assert_eq!(b.erfolgreich, 1);
+    assert!(b.laufwerk_getrennt.is_some(), "Lauf muss angehalten werden");
+    assert_eq!(b.nicht_ausgefuehrt, 2);
+    assert!(b.fehler.is_empty(), "keine Fehlerflut");
+
+    // "wieder angeschlossen": fortsetzen
+    fs::rename(&versteck, &ordner).unwrap();
+    let offen = aktionen::offene_laeufe(&u.db).unwrap();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(offen[0].1, 2);
+    let fplan = aktionen::fortsetzen_planen(&u.db, offen[0].0.id).unwrap();
+    assert_eq!(fplan.aktionen.len(), 2);
+    let fb = ausfuehren(&u, &fplan);
+    assert_eq!(fb.erfolgreich, 2, "{:?}", fb.fehler);
+    assert!(aktionen::offene_laeufe(&u.db).unwrap().is_empty());
 }

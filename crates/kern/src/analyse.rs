@@ -70,6 +70,7 @@ impl<'a> Paket<'a> {
 
 struct Kandidat {
     id: i64,
+    lid: i64,
     pfad: PathBuf,
     groesse: u64,
     vorhanden: bool,
@@ -112,7 +113,7 @@ fn kandidaten(
     for z in zeilen {
         let (id, lid, rel, groesse, vorhanden) = z?;
         let Some(w) = wurzeln.get(&lid) else { continue };
-        v.push(Kandidat { id, pfad: w.join(plattform::bytes_zu_pfad(&rel)), groesse: groesse as u64, vorhanden });
+        v.push(Kandidat { id, lid, pfad: w.join(plattform::bytes_zu_pfad(&rel)), groesse: groesse as u64, vorhanden });
     }
     Ok(v)
 }
@@ -130,7 +131,7 @@ pub fn analysieren(
     let r = durchlauf(opt, &db, scan, abbruch, melde);
     let status = match &r {
         Ok(_) => "fertig",
-        Err(Fehlschlag::Abgebrochen) => "abgebrochen",
+        Err(Fehlschlag::Abgebrochen) | Err(Fehlschlag::LaufwerkGetrennt(_)) => "abgebrochen",
         Err(_) => "fehler",
     };
     let _ = db.scan_beenden(scan, status);
@@ -152,6 +153,12 @@ fn durchlauf(
     let scan::Erfasst { quellen, dateien_gesamt, bytes_gesamt, uebersprungen, mut fehler, laufwerke } = erfasst;
     let wurzeln: HashMap<i64, PathBuf> = laufwerke.iter().map(|(id, l)| (*id, l.wurzel.clone())).collect();
     let mut melder = Melder::new(melde);
+    // Laufwerke merken, um ein Trennen während des Lesens zu erkennen [S9]
+    let anker: HashMap<i64, plattform::Anker> =
+        wurzeln.iter().filter_map(|(id, w)| plattform::Anker::neu(w).map(|a| (*id, a))).collect();
+    let getrennt = |lid: i64| -> Option<Fehlschlag> {
+        anker.get(&lid).filter(|a| !a.noch_da()).map(|a| Fehlschlag::LaufwerkGetrennt(a.pfad.clone()))
+    };
     let mut bytes_gelesen: u64 = 0;
     // Dateien, deren Inhalt in diesem Durchlauf gelesen wurde
     let mut gelesen_ids: HashSet<i64> = HashSet::new();
@@ -192,7 +199,13 @@ fn durchlauf(
                 bytes_gelesen += k.groesse.min(2 * TEIL_BYTES);
                 paket.evtl()?;
             }
-            Err(e) => hashfehler_eintragen(&mut fehler, &k.pfad, e)?,
+            Err(e) => {
+                if let Some(f) = getrennt(k.lid) {
+                    paket.ende()?;
+                    return Err(f);
+                }
+                hashfehler_eintragen(&mut fehler, &k.pfad, e)?
+            }
         }
     }
     paket.ende()?;
@@ -269,7 +282,13 @@ fn durchlauf(
                 paket.ende()?;
                 return Err(Fehlschlag::Abgebrochen);
             }
-            Err(e) => hashfehler_eintragen(&mut fehler, &k.pfad, e)?,
+            Err(e) => {
+                if let Some(f) = getrennt(k.lid) {
+                    paket.ende()?;
+                    return Err(f);
+                }
+                hashfehler_eintragen(&mut fehler, &k.pfad, e)?
+            }
         }
     }
     paket.ende()?;

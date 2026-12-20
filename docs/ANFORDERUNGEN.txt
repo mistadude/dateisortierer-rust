@@ -1,5 +1,5 @@
 PROJEKT: Dateisortierer mit Duplikaterkennung
-Stand: 20.12.2026 | Version der Anforderungen: 1.1 (FREIGEGEBEN)
+Stand: 20.12.2026 | Version der Anforderungen: 1.2 (FREIGEGEBEN)
 Änderungen ab jetzt nur mit Eintrag im Entscheidungsprotokoll und neuer
 Versionsnummer (1.1, 1.2 ...).
 Prioritäten: [M] = Muss (Version 1), [S] = Soll (später), [K] = Kann
@@ -227,6 +227,9 @@ S8  [M] Absturzsicheres Verschieben: (neu 0.2)
 S9  [M] Wird ein Laufwerk während eines Vorgangs getrennt, erkennt das
         Programm das, hält den Vorgang an und kann nach dem erneuten
         Anschließen fortsetzen. (neu 0.2)
+        Umsetzung (1.2): Suche -> "Fortsetzen" auf der Startseite;
+        Verschieben/Sortieren -> Lauf wird angehalten, offene Dateien
+        bleiben im Journal, "Fortsetzen …" auf der Startseite.
 S10 [M] Vor dem Schreiben prüft das Programm Grenzen des Ziel-Dateisystems:
         max. Dateigröße (FAT32: 4 GB), zulässige Dateinamen, maximale
         Pfadlänge. Betroffene Dateien werden gemeldet, nicht verändert.
@@ -274,7 +277,8 @@ N19 [M] KI-Hardware: Die KI muss auf Laptops mit 8 GB Arbeitsspeicher und
         (nicht komplett kopiert). Stufe 2 und Stufe 3 laufen nie
         gleichzeitig: das eine Modell wird entladen, bevor das andere
         geladen wird. (geändert 0.9: S -> M)
-N7  [M] Bedienung per Kommandozeile.
+N7  [S] Bedienung per Kommandozeile. (geändert 1.2: M -> S, Auftraggeber:
+        unwichtig, die grafische Oberfläche genügt)
 N8  [M] Grafische Oberfläche. (geändert 0.2: K -> M)
 N9  [M] Bedienung und Meldungen auf Deutsch.
 N10 [M] Die Oberfläche bleibt während langer Vorgänge bedienbar; jeder
@@ -442,6 +446,8 @@ Datum      | Entscheidung                                   | Begründung       
 20.12.2026 | Datenbank-Ort System/Programmordner (F32)      | Betrieb vom USB-Stick                         | Auftraggeber
 20.12.2026 | Quarantäne-Journal auf der Platte (F33)        | Zurückholen an jedem Computer                 | Claude + Auftraggeber
 20.12.2026 | M4 ohne Zwischenschritt (alles in einem)       | Wunsch Auftraggeber                           | Auftraggeber
+20.12.2026 | N7 Kommandozeile M -> S                        | Oberfläche genügt                             | Auftraggeber
+20.12.2026 | M5 = offene Muss-Punkte (F2, F3, S9, S10, N5) + Sammelliste | Oberfläche gab es schon ab M1     | Claude + Auftraggeber
 
 === 8. ÄNDERUNGSVERLAUF ===
 0.1  17.12.2026  Erste Fassung (Claude)
@@ -455,3 +461,4 @@ Datum      | Entscheidung                                   | Begründung       
 0.9  19.12.2026  Drittes Gemini-Review; KI in Version 1; Variante B (N6); F30, F31
 1.0  19.12.2026  Freigabe durch Auftraggeber (inhaltlich identisch mit 0.9)
 1.1  20.12.2026  S2 geändert (Quarantäne-Ort), F32 Datenbank-Ort, F33 Quarantäne-Journal
+1.2  20.12.2026  N7 -> S; Umsetzung S9 beschrieben

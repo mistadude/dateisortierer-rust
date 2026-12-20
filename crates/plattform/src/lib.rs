@@ -142,6 +142,52 @@ pub fn windows_name_fehler(name: &str) -> Option<String> {
     None
 }
 
+/// Merkt sich, auf welchem Laufwerk ein Ordner liegt, um später zu
+/// erkennen, ob das Laufwerk getrennt wurde [S9].
+#[derive(Debug, Clone)]
+pub struct Anker {
+    pub pfad: PathBuf,
+    geraet: u64,
+}
+
+impl Anker {
+    pub fn neu(pfad: &Path) -> Option<Anker> {
+        let m = std::fs::metadata(pfad).ok()?;
+        Some(Anker { pfad: pfad.to_path_buf(), geraet: geraet(&m) })
+    }
+
+    /// Ist der Ordner noch da – und zwar auf demselben Laufwerk?
+    /// (Unter Linux bleibt ein Einhängepunkt nach dem Abziehen oft als
+    /// leerer Ordner stehen; dann ändert sich die Gerätenummer.)
+    pub fn noch_da(&self) -> bool {
+        match std::fs::metadata(&self.pfad) {
+            Ok(m) => cfg!(windows) || geraet(&m) == self.geraet,
+            Err(_) => false,
+        }
+    }
+}
+
+/// Grenzen für Pfade und Namen prüfen [S10]. `wurzel` ist die Wurzel des
+/// Ziel-Laufwerks. Liefert eine Begründung, wenn der Pfad zu lang ist.
+pub fn pfad_zu_lang(ziel: &Path, wurzel: &Path, windows_regeln: bool) -> Option<String> {
+    if let Some(n) = ziel.file_name() {
+        if n.to_string_lossy().len() > 255 {
+            return Some("Dateiname ist länger als 255 Zeichen".into());
+        }
+    }
+    if windows_regeln {
+        // Windows-Grenze 260 Zeichen inkl. "X:\" und Endzeichen
+        let rel = ziel.strip_prefix(wurzel).unwrap_or(ziel);
+        let laenge = rel.as_os_str().to_string_lossy().chars().count() + 3;
+        if laenge > 259 {
+            return Some(format!(
+                "Zielpfad wäre {laenge} Zeichen lang – Windows-Programme kommen mit mehr als 259 Zeichen oft nicht zurecht"
+            ));
+        }
+    }
+    None
+}
+
 /// Liegen zwei Pfade auf demselben Laufwerk (Umbenennen statt Kopieren)?
 /// `b` darf noch nicht existieren – dann zählt der nächste vorhandene Ordner darüber.
 pub fn gleiches_laufwerk(a: &Path, b: &Path) -> std::io::Result<bool> {
@@ -354,6 +400,26 @@ mod tests {
         assert!(windows_name_fehler("Übersicht März.txt").is_none());
         assert!(windows_name_fehler("COM10.txt").is_none());
         assert!(windows_name_fehler("console.txt").is_none());
+    }
+
+    #[test]
+    fn pfadlaenge() {
+        let w = Path::new("/media/usb");
+        assert!(pfad_zu_lang(&w.join("kurz.txt"), w, true).is_none());
+        let lang = w.join("a".repeat(150)).join("b".repeat(150));
+        assert!(pfad_zu_lang(&lang, w, true).is_some());
+        assert!(pfad_zu_lang(&lang, w, false).is_none());
+        assert!(pfad_zu_lang(&w.join("x".repeat(300)), w, false).is_some());
+    }
+
+    #[test]
+    fn anker() {
+        let t = std::env::temp_dir().join(format!("anker_test_{}", std::process::id()));
+        std::fs::create_dir_all(&t).unwrap();
+        let a = Anker::neu(&t).unwrap();
+        assert!(a.noch_da());
+        std::fs::remove_dir(&t).unwrap();
+        assert!(!a.noch_da());
     }
 
     #[test]

@@ -36,6 +36,36 @@ struct Vorgang {
     rx: Receiver<Nachricht>,
     abbruch: Arc<AtomicBool>,
     letzter: Option<Fortschritt>,
+    /// Beginn der aktuellen Phase: (Phase, Zeitpunkt, Stand zu Beginn) – für die Restzeit [F3]
+    phase_start: Option<(kern::Phase, std::time::Instant, u64)>,
+}
+
+impl Vorgang {
+    fn fortschritt(&mut self, f: Fortschritt) {
+        let stand = if f.bytes_gesamt > 0 { f.bytes_erledigt } else { f.dateien_erledigt };
+        if self.phase_start.map(|(p, _, _)| p) != Some(f.phase) {
+            self.phase_start = Some((f.phase, std::time::Instant::now(), stand));
+        }
+        self.letzter = Some(f);
+    }
+
+    /// Geschätzte Restzeit der aktuellen Phase [F3] – erst nach einigen
+    /// Sekunden, damit die Schätzung nicht wild springt.
+    fn restzeit(&self) -> Option<std::time::Duration> {
+        let f = self.letzter.as_ref()?;
+        let (_, start, stand0) = self.phase_start?;
+        let (stand, gesamt) = if f.bytes_gesamt > 0 {
+            (f.bytes_erledigt, f.bytes_gesamt)
+        } else {
+            (f.dateien_erledigt, f.dateien_gesamt)
+        };
+        let vergangen = start.elapsed();
+        if gesamt == 0 || stand <= stand0 || vergangen.as_secs() < 3 {
+            return None;
+        }
+        let rate = (stand - stand0) as f64 / vergangen.as_secs_f64();
+        Some(std::time::Duration::from_secs_f64(gesamt.saturating_sub(stand) as f64 / rate))
+    }
 }
 
 /// Wohin "Zurück" aus der Vorschau führt.
@@ -44,6 +74,7 @@ enum Zurueck {
     Sortieren,
     Quarantaene,
     Verlauf,
+    Startseite,
 }
 
 enum Zustand {
@@ -85,8 +116,8 @@ struct Ansicht {
 }
 
 impl Ansicht {
-    fn new(ergebnis: Ergebnis) -> Self {
-        let auswahl = ergebnis.gruppen.iter().map(|g| (true, aktionen::standard_behalten(g))).collect();
+    fn new(ergebnis: Ergebnis, bevorzugt: &[PathBuf]) -> Self {
+        let auswahl = ergebnis.gruppen.iter().map(|g| (true, aktionen::standard_behalten(g, bevorzugt))).collect();
         let mut a = Ansicht { ergebnis, reiter: Reiter::Duplikate, filter: String::new(), zeilen: Vec::new(), auswahl };
         a.zeilen_bauen();
         a
@@ -151,6 +182,8 @@ enum Aktion {
     VerlaufZeigen,
     EinstellungenZeigen,
     DbUmziehen(DbOrt, bool),
+    LaufFortsetzen(i64),
+    LaufVerwerfen(i64),
 }
 
 /// Einstellungen, die in der Datenbank gespeichert werden.
@@ -162,6 +195,10 @@ struct Einstellungen {
     sort_leere_ordner: bool,
     /// Orte, an denen schon einmal Quarantäne-Ordner angelegt wurden.
     quarantaene_orte: Vec<PathBuf>,
+    /// Vom Durchsuchen und Sortieren ausgeschlossene Ordner [F2].
+    ausschluesse: Vec<PathBuf>,
+    /// Dateien in diesen Ordnern werden bevorzugt behalten [F9].
+    bevorzugt: Vec<PathBuf>,
 }
 
 impl Default for Einstellungen {
@@ -173,6 +210,8 @@ impl Default for Einstellungen {
             sort_aufnahmedatum: true,
             sort_leere_ordner: false,
             quarantaene_orte: Vec::new(),
+            ausschluesse: Vec::new(),
+            bevorzugt: Vec::new(),
         }
     }
 }
@@ -191,12 +230,20 @@ pub struct App {
     unterbrochen: Option<(String, Vec<PathBuf>)>,
     /// Meldungen der Aufräumarbeiten nach einem Absturz [S8].
     absturz_meldungen: Vec<String>,
+    /// Unterbrochene Verschiebe-/Sortier-Läufe (Lauf, offene Dateien, Zeitpunkt) [S9].
+    offene_laeufe: Vec<(LaufEintrag, u64, String)>,
+    /// Ergebnisansicht, während die Quarantäne-Vorschau im Hintergrund entsteht.
+    wartend: Option<Box<Ansicht>>,
 }
 
 fn fehlschlag_text(f: &Fehlschlag) -> String {
     match f {
         Fehlschlag::Abgebrochen => "Abgebrochen.".into(),
         Fehlschlag::Datenbank(t) => format!("Fehler in der Datenbank: {t}"),
+        Fehlschlag::LaufwerkGetrennt(p) => format!(
+            "{} ist nicht mehr erreichbar (Laufwerk getrennt?). Bisherige Ergebnisse sind gespeichert – nach dem Anschließen „Fortsetzen“.",
+            p.display()
+        ),
     }
 }
 
@@ -219,6 +266,8 @@ impl App {
             einst: Einstellungen::default(),
             unterbrochen: None,
             absturz_meldungen: Vec::new(),
+            offene_laeufe: Vec::new(),
+            wartend: None,
         };
         // Zuerst unterbrochene Dateiaktionen sauber abschließen [S8]
         if let Some(db) = &app.datenbank {
@@ -249,8 +298,12 @@ impl App {
         e.sort_kopieren = lies("sort_kopieren").as_deref() == Some("1");
         e.sort_aufnahmedatum = lies("sort_aufnahmedatum").as_deref() != Some("0");
         e.sort_leere_ordner = lies("sort_leere_ordner").as_deref() == Some("1");
-        e.quarantaene_orte =
-            lies("quarantaene_orte").map(|t| t.lines().map(PathBuf::from).collect()).unwrap_or_default();
+        let liste = |k: &str| -> Vec<PathBuf> {
+            lies(k).map(|t| t.lines().filter(|z| !z.is_empty()).map(PathBuf::from).collect()).unwrap_or_default()
+        };
+        e.quarantaene_orte = liste("quarantaene_orte");
+        e.ausschluesse = liste("ausschluesse");
+        e.bevorzugt = liste("bevorzugte_ordner");
         self.einst = e;
     }
 
@@ -266,7 +319,10 @@ impl App {
             Ziel::Gemeinsam(p) => pfad(Some(p)),
             Ziel::JeQuelle(_) => String::new(),
         };
-        let orte: Vec<String> = e.quarantaene_orte.iter().map(|p| p.display().to_string()).collect();
+        let text = |l: &[PathBuf]| l.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+        let orte = text(&e.quarantaene_orte);
+        let ausschluesse = text(&e.ausschluesse);
+        let bevorzugt = text(&e.bevorzugt);
         let b = |x: bool| if x { "1" } else { "0" };
         for (k, v) in [
             ("quarantaene_ort", q.as_str()),
@@ -274,7 +330,9 @@ impl App {
             ("sort_kopieren", b(e.sort_kopieren)),
             ("sort_aufnahmedatum", b(e.sort_aufnahmedatum)),
             ("sort_leere_ordner", b(e.sort_leere_ordner)),
-            ("quarantaene_orte", &orte.join("\n")),
+            ("quarantaene_orte", orte.as_str()),
+            ("ausschluesse", ausschluesse.as_str()),
+            ("bevorzugte_ordner", bevorzugt.as_str()),
         ] {
             if let Err(err) = db.einstellung_setzen(k, Some(v)) {
                 self.meldung = Some((format!("Einstellungen konnten nicht gespeichert werden: {err}"), true));
@@ -294,6 +352,7 @@ impl App {
         if !pfad.exists() {
             return;
         }
+        self.offene_laeufe = aktionen::offene_laeufe(pfad).unwrap_or_default();
         match datenbank::Datenbank::oeffnen(pfad).and_then(|db| db.letzter_scan()) {
             Ok(Some(s)) => {
                 let quellen: Vec<PathBuf> = s.quellen.iter().map(PathBuf::from).collect();
@@ -332,7 +391,7 @@ impl App {
             let _ = tx.send(n);
             ctx_t.request_repaint();
         });
-        Vorgang { rx, abbruch, letzter: None }
+        Vorgang { rx, abbruch, letzter: None, phase_start: None }
     }
 
     /// `tiefen`: Tiefenprüfung für DIESEN Durchlauf. "Fortsetzen" ruft immer
@@ -341,7 +400,7 @@ impl App {
         let Some(db) = self.datenbank.clone() else { return };
         let opt = ScanOptionen {
             quellen: self.quellen.clone(),
-            ausschluss_ordner: Vec::new(),
+            ausschluss_ordner: self.einst.ausschluesse.clone(),
             leere_dateien_einbeziehen: self.leere_einbeziehen,
             datenbank: db,
             tiefenpruefung: tiefen,
@@ -365,6 +424,7 @@ impl App {
             aufnahmedatum: self.einst.sort_aufnahmedatum,
             leere_ordner_entfernen: self.einst.sort_leere_ordner,
             datenbank: db,
+            ausschluss_ordner: self.einst.ausschluesse.clone(),
         };
         self.einstellungen_speichern();
         self.meldung = None;
@@ -406,10 +466,16 @@ impl App {
         let mut neu: Option<Zustand> = None;
         while let Ok(n) = vorgang.rx.try_recv() {
             match n {
-                Nachricht::Fortschritt(f) => vorgang.letzter = Some(f),
-                Nachricht::SucheFertig(e) => neu = Some(Zustand::Ergebnis(Box::new(Ansicht::new(*e)))),
+                Nachricht::Fortschritt(f) => vorgang.fortschritt(f),
+                Nachricht::SucheFertig(e) => {
+                    neu = Some(Zustand::Ergebnis(Box::new(Ansicht::new(*e, &self.einst.bevorzugt))))
+                }
                 Nachricht::PlanFertig(p) => {
-                    neu = Some(Zustand::Vorschau { plan: p, zurueck: Zurueck::Sortieren, bestaetigen: false })
+                    let zurueck = match self.wartend.take() {
+                        Some(a) => Zurueck::Ergebnis(a),
+                        None => Zurueck::Sortieren,
+                    };
+                    neu = Some(Zustand::Vorschau { plan: p, zurueck, bestaetigen: false })
                 }
                 Nachricht::AusfuehrungFertig(b) => {
                     neu = Some(Zustand::Bericht { bericht: b, art: art.unwrap_or(LaufArt::Quarantaene) })
@@ -423,7 +489,10 @@ impl App {
                 }
                 Nachricht::Fehlschlag(f) => {
                     self.meldung = Some((fehlschlag_text(&f), true));
-                    neu = Some(Zustand::Bereit);
+                    neu = Some(match self.wartend.take() {
+                        Some(a) => Zustand::Ergebnis(a),
+                        None => Zustand::Bereit,
+                    });
                 }
             }
         }
@@ -481,10 +550,15 @@ impl App {
             }
             Aktion::Planen => {
                 if let Zustand::Ergebnis(a) = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
+                    // im Hintergrund, damit die Oberfläche bei sehr vielen Dateien nicht stockt
                     let (auswahl, _, _) = a.auswahl();
-                    let plan = aktionen::quarantaene_planen(&a.ergebnis, &auswahl, &self.einst.quarantaene_ort);
-                    self.zustand =
-                        Zustand::Vorschau { plan: Box::new(plan), zurueck: Zurueck::Ergebnis(a), bestaetigen: false };
+                    let ergebnis = a.ergebnis.clone();
+                    let ort = self.einst.quarantaene_ort.clone();
+                    self.wartend = Some(a);
+                    let v = Self::hintergrund(ctx, move |_, _| {
+                        Nachricht::PlanFertig(Box::new(aktionen::quarantaene_planen(&ergebnis, &auswahl, &ort)))
+                    });
+                    self.zustand = Zustand::Planen(v);
                 }
             }
             Aktion::Zurueck => {
@@ -494,6 +568,7 @@ impl App {
                         Zurueck::Sortieren => self.zustand = Zustand::Sortieren,
                         Zurueck::Quarantaene => self.quarantaene_laden(),
                         Zurueck::Verlauf => self.aktion_ausfuehren(Aktion::VerlaufZeigen, ctx),
+                        Zurueck::Startseite => self.aktion_ausfuehren(Aktion::Startseite, ctx),
                     }
                 }
             }
@@ -567,6 +642,26 @@ impl App {
                 self.zustand = Zustand::Verlauf { liste };
             }
             Aktion::EinstellungenZeigen => self.zustand = Zustand::Einstellungen { umzug: None },
+            Aktion::LaufFortsetzen(lauf) => {
+                if let Some(db) = &self.datenbank {
+                    match aktionen::fortsetzen_planen(db, lauf) {
+                        Ok(plan) => {
+                            self.zustand = Zustand::Vorschau {
+                                plan: Box::new(plan),
+                                zurueck: Zurueck::Startseite,
+                                bestaetigen: false,
+                            }
+                        }
+                        Err(f) => self.meldung = Some((fehlschlag_text(&f), true)),
+                    }
+                }
+            }
+            Aktion::LaufVerwerfen(lauf) => {
+                if let Some(db) = &self.datenbank {
+                    let _ = aktionen::lauf_verwerfen(db, lauf);
+                }
+                self.letzten_durchlauf_laden();
+            }
             Aktion::DbUmziehen(ort, mitnehmen) => {
                 let Some(von) = self.datenbank.clone() else { return };
                 match speicherort::umziehen(&von, ort, mitnehmen) {
@@ -620,6 +715,33 @@ impl App {
             ui.add_space(10.0);
         }
         let mut aktion = Aktion::Nichts;
+        for (l, offen, zeit) in &self.offene_laeufe {
+            let was = match l.art.as_str() {
+                "quarantaene" => "Verschieben in die Quarantäne",
+                "rueckgaengig" => "Zurückholen",
+                _ => "Sortieren",
+            };
+            egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 248, 225)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(
+                    RichText::new(format!(
+                        "{was} vom {zeit} wurde unterbrochen – {} Dateien sind noch offen.",
+                        format::zahl(*offen)
+                    ))
+                    .strong(),
+                );
+                ui.label("Zum Beispiel, weil ein Laufwerk getrennt wurde. Nach dem Anschließen kann der Rest erledigt werden.");
+                ui.horizontal(|ui| {
+                    if ui.button("Fortsetzen …").clicked() {
+                        aktion = Aktion::LaufFortsetzen(l.id);
+                    }
+                    if ui.button("Nicht fortsetzen").clicked() {
+                        aktion = Aktion::LaufVerwerfen(l.id);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+        }
         ui.horizontal(|ui| {
             ui.heading("1. Ordner auswählen");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -684,6 +806,16 @@ impl App {
             self.quellen.remove(i);
         }
 
+        if !self.einst.ausschluesse.is_empty() {
+            ui.label(
+                RichText::new(format!(
+                    "{} Ordner sind ausgeschlossen (siehe Einstellungen).",
+                    self.einst.ausschluesse.len()
+                ))
+                .small()
+                .color(Color32::GRAY),
+            );
+        }
         ui.add_space(8.0);
         ui.checkbox(&mut self.leere_einbeziehen, "Leere Dateien (0 Byte) ebenfalls als Duplikate zählen");
         ui.checkbox(&mut self.tiefenpruefung, "Tiefenprüfung: alle Dateien neu lesen (langsamer)").on_hover_text(
@@ -716,6 +848,7 @@ impl App {
     }
 
     fn ansicht_vorgang(ui: &mut egui::Ui, v: &Vorgang, titel: &str, abbrechen_text: &str) {
+        let restzeit = v.restzeit();
         ui.heading(titel);
         ui.add_space(8.0);
         match &v.letzter {
@@ -748,6 +881,9 @@ impl App {
                     }
                     ui.label(text);
                     ui.add(egui::ProgressBar::new(anteil.clamp(0.0, 1.0)).show_percentage());
+                    if let Some(r) = restzeit {
+                        ui.label(format!("Geschätzte Restzeit für diesen Schritt: {}", format::dauer(r)));
+                    }
                 }
                 if let Some(p) = &f.aktuell {
                     ui.add(
@@ -1172,6 +1308,15 @@ impl App {
         for z in &b.zielordner {
             ui.label(RichText::new(z.display().to_string()).small().color(Color32::GRAY));
         }
+        if let Some(p) = &b.laufwerk_getrennt {
+            ui.label(
+                RichText::new(format!(
+                    "Angehalten: {} ist nicht mehr erreichbar (Laufwerk getrennt?). Nach dem Anschließen auf der Startseite „Fortsetzen“.",
+                    p.display()
+                ))
+                .color(ORANGE),
+            );
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if b.erfolgreich > 0 && art != LaufArt::Rueckgaengig && ui.button("Rückgängig machen …").clicked() {
@@ -1482,6 +1627,49 @@ impl App {
             }
         });
         ui.label(RichText::new("Liegt der eigene Ordner auf einem anderen Laufwerk, wird kopiert und geprüft statt umbenannt – langsamer und braucht Platz.").small().color(Color32::GRAY));
+        ui.add_space(12.0);
+
+        let mut geaendert = false;
+        for (titel, erklaerung, liste) in [
+            (
+                "Ausgeschlossene Ordner",
+                "Werden beim Durchsuchen und Sortieren übersprungen (System-, Programm- und Papierkorbordner sind immer ausgeschlossen).",
+                &mut self.einst.ausschluesse,
+            ),
+            (
+                "Bevorzugte Ordner",
+                "Liegt ein Duplikat in einem dieser Ordner, wird es bevorzugt behalten – z. B. dein Haupt-Fotoordner.",
+                &mut self.einst.bevorzugt,
+            ),
+        ] {
+            ui.label(RichText::new(titel).strong());
+            ui.label(RichText::new(erklaerung).small().color(Color32::GRAY));
+            let mut weg = None;
+            for (i, p) in liste.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if ui.small_button("Entfernen").clicked() {
+                        weg = Some(i);
+                    }
+                    ui.label(p.display().to_string());
+                });
+            }
+            if let Some(i) = weg {
+                liste.remove(i);
+                geaendert = true;
+            }
+            if ui.button("Ordner hinzufügen …").clicked() {
+                if let Some(p) = rfd::FileDialog::new().set_title(titel).pick_folder() {
+                    if !liste.contains(&p) {
+                        liste.push(p);
+                        geaendert = true;
+                    }
+                }
+            }
+            ui.add_space(10.0);
+        }
+        if geaendert {
+            self.einstellungen_speichern();
+        }
 
         if let Some(ort) = *umzug {
             let antwort = egui::Modal::new(egui::Id::unique("umzug")).show(ctx, |ui| {
@@ -1622,7 +1810,12 @@ impl eframe::App for App {
                 Zustand::Bericht { bericht, art } => Self::ansicht_bericht(bericht, *art, ui),
                 Zustand::Quarantaene { liste, loeschen } => Self::ansicht_quarantaene(liste, loeschen, ui, &ctx),
                 Zustand::Verlauf { liste } => Self::ansicht_verlauf(liste, ui),
-                Zustand::Einstellungen { umzug } => self.ansicht_einstellungen(umzug, ui, &ctx),
+                Zustand::Einstellungen { umzug } => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.ansicht_einstellungen(umzug, ui, &ctx))
+                        .inner
+                }
             };
             // nur zurücklegen, wenn die Ansicht den Zustand nicht selbst gewechselt hat
             if matches!(self.zustand, Zustand::Bereit) {

@@ -165,6 +165,9 @@ pub fn erfassen(
                     continue;
                 }
             };
+            // Zum Erkennen eines getrennten Laufwerks [S9]
+            let anker = plattform::Anker::neu(quelle);
+            let getrennt = || anker.as_ref().is_some_and(|a| !a.noch_da());
             let qlw = match lw.fuer(quelle, &qmeta) {
                 Ok(id) => id,
                 Err(e) => {
@@ -197,6 +200,9 @@ pub fn erfassen(
                     None => break,
                     Some(Ok(e)) => e,
                     Some(Err(e)) => {
+                        if getrennt() {
+                            return Err(Fehlschlag::LaufwerkGetrennt(quelle.clone()));
+                        }
                         let pfad = e.path().map(Path::to_path_buf).unwrap_or_else(|| quelle.clone());
                         let meldung =
                             e.io_error().map(fehlertext).unwrap_or_else(|| "Ordner konnte nicht gelesen werden".into());
@@ -229,6 +235,9 @@ pub fn erfassen(
                 let meta = match eintrag.metadata() {
                     Ok(m) => m,
                     Err(e) => {
+                        if getrennt() {
+                            return Err(Fehlschlag::LaufwerkGetrennt(quelle.clone()));
+                        }
                         let meldung = e.io_error().map(fehlertext).unwrap_or_else(|| e.to_string());
                         fehler.push(Fehler { pfad: eintrag.path().to_path_buf(), meldung });
                         continue;

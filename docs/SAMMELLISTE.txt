@@ -4,13 +4,18 @@ Regel (Auftraggeber, 20.12.2026): Kleine Verbesserungen bekommen keine eigene
 Zwischenversion, sondern werden mit dem nächsten Meilenstein eingebaut.
 
 Offen
-- [M5] Vorschau für sehr große Auswahl (100.000+ Dateien) bei der
-  Quarantäne im Hintergrund berechnen (Sortieren macht das bereits).
-- [M5] Behalten-Regel: bevorzugten Ordner festlegen können [F9].
-- [M5] Wird ein Ordner beim Aufräumen entfernt, auf den eine Verknüpfung
-  zeigt, ist diese danach ohne Ziel (Beobachtung Testdaten).
+- [später] Suche bei mehreren Millionen Dateien: Vergleichs-Kandidaten
+  seitenweise aus der Datenbank lesen (Arbeitsspeicher, siehe MESSUNGEN).
+- [später] Sortier-Vorschau bei mehreren Millionen Dateien ordnerweise.
+- Bekannte Einschränkung: Wird beim Aufräumen ein leerer Ordner entfernt,
+  auf den eine Verknüpfung zeigt, ist diese danach ohne Ziel.
+- Ausstehend beim Auftraggeber: Test unter Windows; Messung auf echter
+  Hardware (interne Platte, USB-Festplatte).
 
 Erledigt
+- 0.5 (M5): Quarantäne-Vorschau im Hintergrund; bevorzugte Ordner [F9];
+  eigene Ausschlüsse [F2]; Restzeit [F3]; getrennte Laufwerke [S9];
+  Pfad-/Namenslängen [S10]; Messung 500.000 Dateien [N5].
 - 0.4 (M4): Quarantäne im Quellordner + frei wählbar; Datenbank-Ort
   System/Programmordner; Quarantäne-Journal auf der Platte; Behalten-Regel
   bevorzugt Originale vor "Kopie von ..."; "Tatsächlich gelesen" zählt

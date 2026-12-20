@@ -155,6 +155,9 @@ pub enum Fehlschlag {
     Abgebrochen,
     /// Datenbank nicht nutzbar (z. B. Platte voll, keine Schreibrechte).
     Datenbank(String),
+    /// Ein Laufwerk wurde während des Vorgangs getrennt [S9]. Bisherige
+    /// Ergebnisse sind gespeichert; nach dem Anschließen fortsetzen.
+    LaufwerkGetrennt(PathBuf),
 }
 
 impl From<Abgebrochen> for Fehlschlag {

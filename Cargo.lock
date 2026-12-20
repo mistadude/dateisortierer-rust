@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "datenbank",
@@ -679,7 +679,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "datenbank"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -1515,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "kern"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -1653,6 +1653,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "messung"
+version = "0.5.0"
+dependencies = [
+ "blake3",
+ "kern",
 ]
 
 [[package]]
@@ -2290,7 +2298,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plattform"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dunce",
  "rustix 1.1.6",
@@ -2826,7 +2834,7 @@ dependencies = [
 
 [[package]]
 name = "testdaten"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "thiserror"

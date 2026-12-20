@@ -1,0 +1,40 @@
+LEISTUNGSMESSUNGEN (N5, N11)
+============================
+Werkzeug: werkzeuge/messung  (Aufruf: messung <Arbeitsordner> [Anzahl])
+
+Messung 1 – 20.12.2026, Version 0.5 (Release-Build)
+---------------------------------------------------
+Umgebung: Linux-Testumgebung (Claude), 2 Prozessorkerne, SSD, ext4.
+Daten:    500.000 Dateien, 0,5–4 KB, ca. 10 % Duplikate, 500 Ordner.
+          Alle Dateien haben "häufige" Größen -> praktisch jede Datei muss
+          verglichen werden (ungünstiger Fall für die Suche).
+Wichtig:  Die Dateien lagen im Zwischenspeicher des Betriebssystems. Auf
+          einer echten Festplatte dauert das ERSTE Lesen länger; dort
+          begrenzt die Platte das Tempo (siehe d).
+
+                                          Ergebnis      Zielwert (N5)   erfüllt
+a) Erste Suche, 500.000 Dateien            12,9 s       < 5 min         ja
+   (Erfassen + Vergleich, 1,1 GB gelesen)
+b) Erneute Suche ohne Änderungen           14,2 s       < 2 min         ja
+   (0 Byte gelesen, alles übernommen)
+c) Sortier-Vorschau, 500.000 Dateien        3,0 s       –               –
+d) Rechentempo BLAKE3, 1 Kern           ~5.500 MB/s     >= 80 % der     ja *
+                                                        Plattenleistung
+   * Eine SATA-SSD liest ca. 550 MB/s, eine USB-3-Festplatte ca.
+     100–200 MB/s – das Rechnen ist also kein Engpass.
+
+Arbeitsspeicher (N11), Spitze:
+   nach Suche (a, b)          ca. 120 MB   (ca. 240 Byte je Datei)
+   nach Sortier-Vorschau (c)  ca. 210 MB   (Vorschau hält alle 500.000 Einträge)
+Datenbank: 142 MB für 500.000 Dateien (ca. 280 Byte je Datei).
+
+Einschätzung für 10 TB / mehrere Millionen Dateien:
+- Suche: Speicherbedarf grob 0,25 GB je 1 Mio. Dateien mit "häufigen" Größen
+  -> 5 Mio. Dateien ca. 1,2 GB. Für 8-GB-Laptops tragbar; optimierbar, indem
+  die Vergleichs-Kandidaten seitenweise aus der Datenbank gelesen werden
+  (Sammelliste).
+- Sortier-Vorschau: bei mehreren Millionen Dateien besser ordnerweise
+  sortieren (Sammelliste).
+
+Offen: Messung auf echter Hardware (Laptop des Auftraggebers, interne Platte
+und USB-Festplatte, erstes Lesen ohne Zwischenspeicher).

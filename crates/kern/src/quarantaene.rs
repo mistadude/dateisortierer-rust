@@ -230,6 +230,7 @@ pub fn rueckholen_planen(q: &QuarantaeneOrdner) -> Plan {
         zielordner: Vec::new(),
         bezug: None,
         aufraeumen: Vec::new(),
+        fortsetzung_von: None,
     }
 }
 

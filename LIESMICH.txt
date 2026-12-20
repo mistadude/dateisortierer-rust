@@ -1,5 +1,5 @@
-DATEISORTIERER – Version 0.4 (Meilenstein M4: Sortieren)
-=========================================================
+DATEISORTIERER – Version 0.5 (Meilenstein M5)
+=============================================
 
 ABLAUF
 1. Ordner wählen (auch ganze Laufwerke, auch USB-Festplatten).
@@ -26,6 +26,16 @@ WO LIEGT WAS?
             Linux:   ~/.local/share/dateisortierer/dateisortierer.db
   Unter "Einstellungen" umstellbar auf den Programmordner (neben
   Dateisortierer.exe), z. B. für den Betrieb vom USB-Stick.
+
+EINSTELLUNGEN
+- Ausgeschlossene Ordner: werden beim Suchen und Sortieren übersprungen.
+- Bevorzugte Ordner: Duplikate darin werden bevorzugt behalten.
+- Ort der Quarantäne, Speicherort der Datenbank.
+
+LAUFWERK GETRENNT?
+Wird eine USB-Festplatte während eines Vorgangs abgezogen, hält das
+Programm an. Nach dem Anschließen erscheint auf der Startseite
+"Fortsetzen" – bereits Erledigtes wird nicht wiederholt.
 
 RÜCKGÄNGIG
 - Quarantäne: "Quarantäne verwalten" -> "Zurückholen".

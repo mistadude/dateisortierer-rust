@@ -502,6 +502,24 @@ impl Datenbank {
         self.aktionen_abfrage("zustand IN ('reserviert', 'kopiert')", [])
     }
 
+    /// Abgebrochene Läufe mit noch offenen (geplanten) Aktionen [S9]:
+    /// (Lauf, Anzahl offener Aktionen)
+    pub fn offene_laeufe(&self) -> rusqlite::Result<Vec<(LaufEintrag, u64)>> {
+        let offen: Vec<(i64, i64)> = {
+            let mut st = self.verbindung.prepare(
+                "SELECT l.id, COUNT(a.id) FROM laeufe l JOIN aktionen a ON a.lauf_id = l.id
+                 WHERE l.status = 'abgebrochen' AND a.zustand = 'geplant' GROUP BY l.id ORDER BY l.id DESC",
+            )?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            v
+        };
+        let alle = self.laeufe()?;
+        Ok(offen
+            .into_iter()
+            .filter_map(|(id, n)| alle.iter().find(|l| l.id == id).map(|l| (l.clone(), n as u64)))
+            .collect())
+    }
+
     /// Läufe, die beim Absturz noch liefen.
     pub fn laufende_laeufe(&self) -> rusqlite::Result<Vec<i64>> {
         let mut st = self.verbindung.prepare("SELECT id FROM laeufe WHERE status = 'laeuft'")?;

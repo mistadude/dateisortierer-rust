@@ -78,6 +78,8 @@ pub struct Plan {
     pub bezug: Option<i64>,
     /// Nach dem Sortieren leere Ordner hierunter entfernen [F19].
     pub aufraeumen: Vec<PathBuf>,
+    /// Setzt einen unterbrochenen Lauf fort [S9].
+    pub fortsetzung_von: Option<i64>,
 }
 
 impl Plan {
@@ -116,12 +118,18 @@ pub fn sieht_nach_kopie_aus(pfad: &Path) -> bool {
 }
 
 /// Standardregel [F9], in dieser Reihenfolge:
-/// 1. die älteste Datei (Zeiten mit höchstens 2 s Abstand gelten als gleich alt)
-/// 2. ein Name, der nicht nach Kopie aussieht ("Kopie von …", "(1)")
-/// 3. der kürzere Pfad
-/// 4. der alphabetisch erste Pfad (eindeutig und wiederholbar)
-pub fn standard_behalten(g: &Gruppe) -> usize {
+/// 1. eine Datei in einem bevorzugten Ordner (Einstellungen)
+/// 2. die älteste Datei (Zeiten mit höchstens 2 s Abstand gelten als gleich alt)
+/// 3. ein Name, der nicht nach Kopie aussieht ("Kopie von …", "(1)")
+/// 4. der kürzere Pfad
+/// 5. der alphabetisch erste Pfad (eindeutig und wiederholbar)
+pub fn standard_behalten(g: &Gruppe, bevorzugt: &[PathBuf]) -> usize {
     let besser = |a: &Datei, b: &Datei| -> bool {
+        let pa = bevorzugt.iter().any(|o| plattform::liegt_in(&a.pfad, o));
+        let pb = bevorzugt.iter().any(|o| plattform::liegt_in(&b.pfad, o));
+        if pa != pb {
+            return pa;
+        }
         if let (Some(x), Some(y)) = (zeit_ns(a.geaendert), zeit_ns(b.geaendert)) {
             if (x - y).abs() > 2_000_000_000 {
                 return x < y;
@@ -251,6 +259,30 @@ pub fn quarantaene_planen(e: &Ergebnis, auswahl: &[Auswahl], ort: &QuarantaeneOr
                 continue;
             };
             let gleich = plattform::gleiches_laufwerk(&d.pfad, &basis).unwrap_or(false);
+            // Länge am Ziel prüfen [S10] (Quarantäne-Namen sind kurz, der Ort evtl. tief)
+            let (ziel_wurzel, ziel_fs) = if gleich {
+                (info.wurzel.clone(), info.dateisystem.clone())
+            } else {
+                let mut p = basis.as_path();
+                while !p.exists() {
+                    match p.parent() {
+                        Some(x) => p = x,
+                        None => break,
+                    }
+                }
+                fs::metadata(p)
+                    .ok()
+                    .and_then(|m| plattform::laufwerk_von(p, &m).ok())
+                    .map(|l| (l.wurzel, l.dateisystem))
+                    .unwrap_or_default()
+            };
+            let probe = basis.join(QUARANTAENE).join(&stempel).join(quarantaene_name(9999, &d.pfad));
+            if let Some(grund) =
+                plattform::pfad_zu_lang(&probe, &ziel_wurzel, plattform::windows_namensregeln(&ziel_fs))
+            {
+                hinweise.push(hinweis(&grund));
+                continue;
+            }
             let pos = match ordner.iter().position(|(b, _, _)| *b == basis) {
                 Some(p) => p,
                 None => {
@@ -305,7 +337,16 @@ pub fn quarantaene_planen(e: &Ergebnis, auswahl: &[Auswahl], ort: &QuarantaeneOr
             ));
         }
     }
-    Plan { art: LaufArt::Quarantaene, aktionen, hinweise, warnungen, zielordner, bezug: None, aufraeumen: Vec::new() }
+    Plan {
+        art: LaufArt::Quarantaene,
+        aktionen,
+        hinweise,
+        warnungen,
+        zielordner,
+        bezug: None,
+        aufraeumen: Vec::new(),
+        fortsetzung_von: None,
+    }
 }
 
 fn hinweises_push(h: &mut Vec<Fehler>, p: &Path, e: &io::Error) {
@@ -328,6 +369,8 @@ pub struct LaufBericht {
     pub zielordner: Vec<PathBuf>,
     /// Nach dem Sortieren entfernte leere Ordner [F19].
     pub ordner_entfernt: u64,
+    /// Ordner/Laufwerk war nicht mehr erreichbar -> Lauf angehalten [S9].
+    pub laufwerk_getrennt: Option<PathBuf>,
 }
 
 /// Neuen Namen bilden, falls der Zielname belegt ist: "Name (2).ext" [F13].
@@ -493,6 +536,9 @@ pub fn ausfuehren(
     // Journal-Schreibvorgänge sofort und vollständig auf die Platte [Architektur 4].
     db.verbindung.pragma_update(None, "synchronous", "FULL")?;
     let lauf = db.lauf_beginnen(plan.art.text(), plan.bezug)?;
+    if let Some(alt) = plan.fortsetzung_von {
+        db.lauf_status(alt, "fortgesetzt")?;
+    }
 
     // Alle Aktionen als "geplant" ins Journal
     db.anfangen()?;
@@ -552,6 +598,20 @@ pub fn ausfuehren(
                 bericht.bytes += a.groesse;
             }
             Err(m) => {
+                // Ist der Quell- oder Zielordner verschwunden? Dann wurde
+                // vermutlich ein Laufwerk getrennt: anhalten statt für jede
+                // weitere Datei einen Fehler zu erzeugen [S9].
+                let quelle_weg = a.quelle.parent().is_some_and(|p| !p.exists());
+                let ziel_weg = a.ziel.parent().and_then(|p| p.parent()).is_some_and(|p| !p.exists());
+                if quelle_weg || ziel_weg {
+                    let _ = db.aktion_zustand(*id, "geplant", None, None);
+                    bericht.laufwerk_getrennt = Some(
+                        if quelle_weg { a.quelle.parent() } else { a.ziel.parent() }.unwrap_or(&a.quelle).to_path_buf(),
+                    );
+                    abgebrochen = true;
+                    bericht.nicht_ausgefuehrt = gesamt - i as u64;
+                    break;
+                }
                 let _ = db.aktion_zustand(*id, "fehler", None, Some(&m));
                 bericht.fehler.push(Fehler { pfad: a.quelle.clone(), meldung: m });
             }
@@ -785,7 +845,76 @@ pub fn rueckgaengig_planen(datenbank: &Path, lauf: i64) -> Result<Plan, Fehlschl
         zielordner: Vec::new(),
         bezug: Some(lauf),
         aufraeumen: Vec::new(),
+        fortsetzung_von: None,
     })
+}
+
+// ------------------------------------------- Unterbrochene Läufe [S9] --
+
+/// Abgebrochene Läufe mit noch offenen Dateien: (Lauf, offen, Zeitpunkt)
+pub fn offene_laeufe(datenbank: &Path) -> Result<Vec<(LaufEintrag, u64, String)>, Fehlschlag> {
+    if !datenbank.exists() {
+        return Ok(Vec::new());
+    }
+    let db = Datenbank::oeffnen(datenbank)?;
+    Ok(db
+        .offene_laeufe()?
+        .into_iter()
+        .map(|(l, n)| {
+            let t = chrono::DateTime::from_timestamp(l.start, 0)
+                .map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string())
+                .unwrap_or_default();
+            (l, n, t)
+        })
+        .collect())
+}
+
+/// Plan für die noch offenen Dateien eines unterbrochenen Laufs.
+pub fn fortsetzen_planen(datenbank: &Path, lauf: i64) -> Result<Plan, Fehlschlag> {
+    let db = Datenbank::oeffnen(datenbank)?;
+    let art = match db.laeufe()?.into_iter().find(|l| l.id == lauf).map(|l| l.art).as_deref() {
+        Some("quarantaene") => LaufArt::Quarantaene,
+        Some("rueckgaengig") => LaufArt::Rueckgaengig,
+        _ => LaufArt::Sortieren,
+    };
+    let mut aktionen = Vec::new();
+    let mut hinweise = Vec::new();
+    for a in db.aktionen_von(lauf)?.into_iter().filter(|a| a.zustand == "geplant") {
+        let quelle = plattform::bytes_zu_pfad(&a.quelle);
+        match fs::symlink_metadata(&quelle) {
+            Ok(m) if m.is_file() && m.len() == a.groesse => {}
+            _ => {
+                hinweise.push(Fehler { pfad: quelle, meldung: "Nicht mehr vorhanden oder verändert".into() });
+                continue;
+            }
+        }
+        aktionen.push(GeplanteAktion {
+            quelle,
+            ziel: plattform::bytes_zu_pfad(&a.ziel),
+            datei_id: a.datei_id,
+            groesse: a.groesse,
+            mtime_ns: a.mtime_ns,
+            hash: a.hash,
+            gleiches_laufwerk: a.art == "umbenennen",
+            quelle_behalten: a.art == "kopieren_behalten",
+        });
+    }
+    Ok(Plan {
+        art,
+        aktionen,
+        hinweise,
+        warnungen: Vec::new(),
+        zielordner: Vec::new(),
+        bezug: None,
+        aufraeumen: Vec::new(),
+        fortsetzung_von: Some(lauf),
+    })
+}
+
+/// Unterbrochenen Lauf nicht fortsetzen (Hinweis ausblenden).
+pub fn lauf_verwerfen(datenbank: &Path, lauf: i64) -> Result<(), Fehlschlag> {
+    Datenbank::oeffnen(datenbank)?.lauf_status(lauf, "verworfen")?;
+    Ok(())
 }
 
 // --------------------------------------------------------------- Verlauf --

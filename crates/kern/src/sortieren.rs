@@ -45,6 +45,8 @@ pub struct SortOptionen {
     pub leere_ordner_entfernen: bool,
     /// Datenbank (um gespeicherte Prüfergebnisse mitzunehmen).
     pub datenbank: PathBuf,
+    /// Vom Nutzer ausgeschlossene Ordner [F2].
+    pub ausschluss_ordner: Vec<PathBuf>,
 }
 
 /// Kategorie einer Datei anhand der Endung [F11].
@@ -131,6 +133,8 @@ pub fn planen(
         })
         .collect();
     let namen = plattform::standard_ausschluss_namen();
+    let ausschluss: Vec<PathBuf> =
+        opt.ausschluss_ordner.iter().map(|p| plattform::normalisieren(p).unwrap_or_else(|_| p.clone())).collect();
     let mut aktionen: Vec<GeplanteAktion> = Vec::new();
     // bereits verplante Zielnamen (je nach Dateisystem ohne Groß-/Kleinschreibung) [N15c]
     let mut verplant: HashSet<String> = HashSet::new();
@@ -166,9 +170,10 @@ pub fn planen(
                     None => break,
                 }
             }
-            fs::metadata(p).ok().and_then(|m| plattform::laufwerk_von(p, &m).ok()).map(|l| l.dateisystem)
+            fs::metadata(p).ok().and_then(|m| plattform::laufwerk_von(p, &m).ok()).map(|l| (l.dateisystem, l.wurzel))
         }
         .unwrap_or_default();
+        let (ziel_fs, ziel_wurzel) = ziel_fs;
         let windows_regeln = plattform::windows_namensregeln(&ziel_fs);
         let fat32 = ["vfat", "fat32", "msdos", "fat"].contains(&ziel_fs.to_lowercase().as_str());
         let q_lw_id = match (&db, &q_lw) {
@@ -208,6 +213,7 @@ pub fn planen(
                     let name = e.file_name().to_string_lossy();
                     // Zielordner selbst, andere Zielordner, Quarantäne, System [F15, F2]
                     if zielwurzeln.iter().any(|z| plattform::liegt_in(e.path(), z))
+                        || ausschluss.iter().any(|a| plattform::liegt_in(e.path(), a))
                         || namen.iter().any(|m| plattform::name_passt(&name, m))
                     {
                         it.skip_current_dir();
@@ -291,6 +297,10 @@ pub fn planen(
                 };
                 ziel = zielordner.join(neu);
             }
+            if let Some(grund) = plattform::pfad_zu_lang(&ziel, &ziel_wurzel, windows_regeln) {
+                hinweise.push(hinweis(grund));
+                continue;
+            }
             verplant.insert(schluessel(&ziel));
             // Datenbank-Eintrag mitnehmen (Hashes bleiben erhalten, 6.2)
             let datei_id = match (&db, q_lw_id, &q_lw) {
@@ -360,6 +370,7 @@ pub fn planen(
         zielordner: zw,
         bezug: None,
         aufraeumen: if opt.leere_ordner_entfernen && !opt.kopieren { quellen } else { Vec::new() },
+        fortsetzung_von: None,
     })
 }
 
