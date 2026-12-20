@@ -10,9 +10,15 @@ Offen
 - Bekannte Einschränkung: Wird beim Aufräumen ein leerer Ordner entfernt,
   auf den eine Verknüpfung zeigt, ist diese danach ohne Ziel.
 - Ausstehend beim Auftraggeber: Test unter Windows; Messung auf echter
-  Hardware (interne Platte, USB-Festplatte).
+  Hardware (interne Platte, USB-Festplatte); KI-Testsatz (200-300 Fotos,
+  etwa 50 Dokumente) -> danach Schwellwerte und Modellempfehlung abstimmen.
+- [KI] Sprachmodell auf einem Windows-Rechner testen (bisher nur im
+  Linux-Bau mit echten Modellen geprüft).
+- [KI, später] Weitere Themen; Texterkennung (OCR) für gescannte PDFs [K].
 
 Erledigt
+- 0.6 (M6): KI-Themen mit Regeln, Bildmodell und wählbarem Sprachmodell;
+  weggelassene Vorschläge werden gemerkt.
 - 0.5 (M5): Quarantäne-Vorschau im Hintergrund; bevorzugte Ordner [F9];
   eigene Ausschlüsse [F2]; Restzeit [F3]; getrennte Laufwerke [S9];
   Pfad-/Namenslängen [S10]; Messung 500.000 Dateien [N5].

@@ -20,6 +20,8 @@ use kern::{format, Ergebnis, Fehler, Fehlschlag, Fortschritt, ScanOptionen};
 
 const ORANGE: Color32 = Color32::from_rgb(170, 90, 0);
 const ROT: Color32 = Color32::from_rgb(180, 0, 0);
+/// Hinweis für in der KI-Vorschau weggelassene Dateien.
+const WEGGELASSEN: &str = "vom Nutzer weggelassen";
 const GRUEN: Color32 = Color32::from_rgb(0, 110, 0);
 
 /// Nachrichten vom Hintergrund-Thread an die Oberfläche.
@@ -661,6 +663,18 @@ impl App {
             }
             Aktion::Ausfuehren => {
                 if let Zustand::Vorschau { plan, .. } = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
+                    if plan.art == LaufArt::Themen {
+                        // Weggelassene merken: nicht erneut vorschlagen
+                        let weg: Vec<PathBuf> = plan
+                            .hinweise
+                            .iter()
+                            .filter(|h| h.meldung.starts_with(WEGGELASSEN))
+                            .map(|h| h.pfad.clone())
+                            .collect();
+                        if let Some(db) = &self.datenbank {
+                            let _ = ki::analyse::ablehnen(db, &weg);
+                        }
+                    }
                     self.ausfuehrung_starten(ctx, *plan);
                 }
             }
@@ -1405,7 +1419,7 @@ impl App {
 
         if let Some(i) = weglassen {
             let a = plan.aktionen.remove(i);
-            plan.hinweise.push(Fehler { pfad: a.quelle, meldung: "vom Nutzer weggelassen – bleibt liegen".into() });
+            plan.hinweise.push(Fehler { pfad: a.quelle, meldung: format!("{WEGGELASSEN} – bleibt liegen") });
         }
 
         if *bestaetigen {
@@ -1505,7 +1519,7 @@ impl App {
                     if ui.button(RichText::new("Ja, mit KI nach Themen sortieren …").strong()).clicked() {
                         aktion = Aktion::KiZeigen(Some(b.zielordner.clone()));
                     }
-                    ui.label(RichText::new("Nein: einfach weiter unten fortfahren.").small().color(Color32::GRAY));
+                    ui.label(RichText::new("Sonst einfach mit den Knöpfen unten weitermachen.").small().color(Color32::GRAY));
                 });
             });
             ui.add_space(8.0);

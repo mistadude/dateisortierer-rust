@@ -1,5 +1,5 @@
-DATEISORTIERER – Version 0.5 (Meilenstein M5)
-=============================================
+DATEISORTIERER – Version 0.6 (Meilenstein M6: KI-Themen)
+========================================================
 
 ABLAUF
 1. Ordner wählen (auch ganze Laufwerke, auch USB-Festplatten).
@@ -10,6 +10,7 @@ ABLAUF
    werden in die QUARANTÄNE verschoben – nicht gelöscht.
 4. "Dateien sortieren": nach Typ und Datum, z. B.
    Sortiert\Fotos\2024\03\  (Fotos nach Aufnahmedatum, auch HEIC/RAW).
+5. Auf Wunsch danach "Themen mit KI" (siehe unten).
 Vor jeder Änderung zeigt eine Vorschau genau, was passiert. Verändert wird
 erst nach Bestätigung. Vorhandene Dateien werden nie überschrieben.
 
@@ -27,10 +28,39 @@ WO LIEGT WAS?
   Unter "Einstellungen" umstellbar auf den Programmordner (neben
   Dateisortierer.exe), z. B. für den Betrieb vom USB-Stick.
 
+THEMEN MIT KI (freiwillig, ganz ohne Internet)
+Nach dem Sortieren fragt das Programm, ob zusätzlich mit der lokalen KI
+nach Themen geordnet werden soll (auch über "Themen mit KI ..." auf der
+Startseite). Erkannt werden – auf Deutsch und Englisch:
+  Screenshots (Bildschirminhalte, Memes) -> Fotos\Screenshots\JJJJ\MM
+  Eigene Fotos (Personen, Landschaften)  -> Fotos\Eigene Fotos\JJJJ\MM
+  Rechnungen (auch Fotos von Rechnungen) -> Dokumente\Rechnungen\JJJJ
+  Verträge                               -> Dokumente\Verträge\JJJJ
+Unklare Dateien bleiben, wo sie sind. HEIC- und RAW-Fotos werden
+übersprungen. Die Vorschläge erscheinen erst in einer Vorschau; einzelne
+lassen sich mit "Weglassen" ausnehmen. Ergebnisse werden gespeichert –
+ein Abbruch ist jederzeit möglich, beim nächsten Mal geht es weiter.
+
+Die KI braucht den Ordner "modelle" neben dem Programm. Er wird getrennt
+heruntergeladen (ZIP-Dateien "Dateisortierer-modelle-..."), weil die
+Modelle groß sind:
+  -bild.zip        Bildmodell (etwa 0,8 GB) – immer nötig
+  -schnell.zip     Sprachmodell Qwen3.5 0.8B (etwa 0,8 GB)
+  -gruendlich.zip  Sprachmodell Qwen3.5 2B (etwa 1,9 GB)
+Alle gewünschten ZIP-Dateien in den Ordner "Dateisortierer" entpacken,
+sodass dort ein Ordner "modelle" entsteht. Unter "Einstellungen" (oder in
+der KI-Ansicht) wird das Sprachmodell gewählt; das Programm empfiehlt
+eines passend zum Arbeitsspeicher. "Nur schnelle Erkennung" arbeitet
+ohne Sprachmodell: schneller, aber mehr Dateien bleiben unklar.
+Ohne Ordner "modelle" funktioniert alles andere wie gewohnt; die KI
+nutzt dann nur Kamera-Daten, Dateinamen und Stichwörter.
+Rückgängig: wie beim Sortieren über "Verlauf".
+
 EINSTELLUNGEN
 - Ausgeschlossene Ordner: werden beim Suchen und Sortieren übersprungen.
 - Bevorzugte Ordner: Duplikate darin werden bevorzugt behalten.
 - Ort der Quarantäne, Speicherort der Datenbank.
+- KI: Sprachmodell wählen; gespeicherte KI-Ergebnisse vergessen.
 
 LAUFWERK GETRENNT?
 Wird eine USB-Festplatte während eines Vorgangs abgezogen, hält das
@@ -39,7 +69,9 @@ Programm an. Nach dem Anschließen erscheint auf der Startseite
 
 RÜCKGÄNGIG
 - Quarantäne: "Quarantäne verwalten" -> "Zurückholen".
-- Sortieren: "Verlauf" -> "Rückgängig machen".
+- Sortieren und Themen (KI): "Verlauf" -> "Rückgängig machen". Wurde
+  erst sortiert und dann nach Themen geordnet, zuerst die Themen, dann
+  das Sortieren rückgängig machen.
 - Wird das Programm während des Verschiebens beendet (Absturz,
   Stromausfall, Kabel gezogen), räumt es beim nächsten Start sauber auf.
 
@@ -67,3 +99,9 @@ Sortieren bitte zuerst nur diese Testdaten oder Kopien verwenden.
 RÜCKMELDUNG
 Bitte notieren: Betriebssystem, durchsuchter Ordner/Laufwerk
 (intern/USB, NTFS/exFAT/FAT32), Anzahl Dateien, Dauer, Auffälligkeiten.
+KI: gewähltes Modell, Anzahl Dateien, Dauer, falsch eingeordnete Dateien
+(welches Thema wäre richtig gewesen?).
+
+LIZENZEN DER KI-MODELLE
+Alle mitgelieferten Modelle stehen unter der Apache License 2.0 (siehe
+modelle\LIZENZEN.txt).

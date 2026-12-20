@@ -83,6 +83,31 @@ fn name_bytes(p: &Path) -> Vec<u8> {
     p.file_name().map(|n| n.to_string_lossy().as_bytes().to_vec()).unwrap_or_default()
 }
 
+/// Kennung für Entscheidungen des Nutzers in der Datenbank.
+pub const NUTZER: &str = "nutzer";
+
+/// Vom Nutzer in der Vorschau weggelassene Dateien merken: Sie werden
+/// künftig nicht erneut vorgeschlagen [F26].
+pub fn ablehnen(datenbank: &Path, pfade: &[PathBuf]) -> Result<(), Fehlschlag> {
+    let db = datenbank::Datenbank::oeffnen(datenbank)?;
+    for p in pfade {
+        let Ok(meta) = std::fs::metadata(p) else { continue };
+        db.ki_speichern(
+            &name_bytes(p),
+            meta.len(),
+            zeit_ns(meta.modified().ok()).unwrap_or(0),
+            &datenbank::KiEintrag {
+                thema: Thema::Unklar.kennung().into(),
+                sicherheit: 0.0,
+                stufe: 0,
+                modell: NUTZER.into(),
+                grund: "vom Nutzer weggelassen".into(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// Zielordner der Themen unter `basis` – werden nicht erneut durchsucht.
 pub fn themenordner(basis: &Path) -> Vec<PathBuf> {
     ALLE.iter().filter_map(|t| t.ordner(basis)).collect()
@@ -217,7 +242,7 @@ pub fn analysieren(
         }
         if let Some(e) = db.ki_ergebnis(&name_bytes(&k.pfad), k.groesse, k.mtime_ns)? {
             let thema = Thema::aus_kennung(&e.thema).unwrap_or(Thema::Unklar);
-            if thema != Thema::Unklar || e.modell == signatur {
+            if thema != Thema::Unklar || e.modell == signatur || e.modell == NUTZER {
                 erg.wiederverwendet += 1;
                 fertig[i] =
                     Some(Befund::neu(thema, e.sicherheit as f32, e.stufe as u8, format!("{} (gespeichert)", e.grund)));

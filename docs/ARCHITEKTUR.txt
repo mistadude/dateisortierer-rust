@@ -450,3 +450,17 @@ Bewusst NICHT übernommen aus dem Gemini-Review:
                  Hardlink-Prüfung beim Planen, Laufwerkswurzel unter Linux,
                  HEIC/RAW (E2), PDF-Hilfsprozess, Windows-Kommandozeile
 0.3  20.12.2026  E1 entschieden (egui); Umsetzung Schreibregel in M2 (4.)
+
+=== NACHTRAG M6: KI-THEMEN ===
+Crate "ki" (hängt von kern, plattform, datenbank ab):
+  thema.rs    vier Themen, Zielordner, Schwelle (0,6)
+  regeln.rs   Stufe ohne Modell (EXIF, Namen, Bildschirmmaße, Stichwörter)
+  text.rs     Text aus PDF (Hilfsprozess "--ki-pdf-text" mit Zeitlimit),
+              DOCX, ODT, TXT, MD
+  bild.rs     SigLIP 2 (Candle), Zusammenführen mit den Regeln
+  sprache.rs  Qwen3.5 (llama.cpp mit Bild-Projektor)
+  modelle.rs  Modellordner, modelle.json, Prüfsummen, Empfehlung
+  analyse.rs  Ablauf (immer nur ein Modell geladen), Speicherung,
+              Plan (LaufArt "themen") -> Ausführen/Rückgängig wie Sortieren
+Datenbank Schema 4: Tabelle ki_ergebnisse (Schlüssel: Name, Größe,
+Änderungszeit – bleibt beim Verschieben gültig).

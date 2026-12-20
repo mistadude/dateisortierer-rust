@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "datenbank",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "datenbank"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "kern"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -2299,7 +2299,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "ki"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "blake3",
  "candle-core",
@@ -2523,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "messung"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "blake3",
  "kern",
@@ -3280,7 +3280,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plattform"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dunce",
  "rustix 1.1.6",
@@ -4090,7 +4090,7 @@ dependencies = [
 
 [[package]]
 name = "testdaten"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "thiserror"

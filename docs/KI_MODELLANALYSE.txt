@@ -1,5 +1,5 @@
 KI-MODELLANALYSE für den Dateisortierer
-Stand: 19.12.2026 | Version 0.2 | Autor: Claude | Bezug: F23-F31, N6, N19, A3, A4
+Stand: 20.12.2026 | Version 0.3 | Autor: Claude | Bezug: F23-F31, N6, N19, A3, A4
 
 === 1. RAHMENBEDINGUNGEN ===
 - Kostenlos und frei weitergebbar: nur Modelle unter Apache 2.0 oder MIT.
@@ -87,3 +87,31 @@ LFM2.5-VL, MiniCPM-V: nur zulässig, wenn die Lizenzprüfung Apache 2.0 oder
 0.2  19.12.2026  Gemini-Review eingearbeitet; Variante B (Modellordner);
                  Modi Schnell (Qwen3.5-0.8B) / Gründlich (Qwen3.5-2B);
                  Prüfauftrag eine Laufzeit; Testplan um Rechnungen ergänzt
+
+=== UMSETZUNG IN VERSION 0.6 (M6) === (neu 0.3)
+- Themen: vier (Screenshots, Eigene Fotos, Rechnungen, Verträge), F28.
+- Stufe "Regeln" (ohne Modell): Kamera-Hersteller aus EXIF, Dateiname
+  (Screenshot/Bildschirmfoto), Bildschirmmaße, Stichwörter DE/EN in PDF,
+  DOCX, ODT, TXT, MD. Eindeutige Dokumente werden schon hier erkannt.
+- Stufe 2: SigLIP 2 Base über Candle (reines Rust). Gewichte in 16 Bit
+  (etwa 0,75 GB). Die Text-Merkmale der festen Beschreibungen werden einmal
+  berechnet und zwischengespeichert; danach wird nur der Bildteil geladen
+  (etwa 0,4 GB Arbeitsspeicher). Bild und Beschreibungen sind englisch,
+  das Modell ist mehrsprachig trainiert.
+- Stufe 3: Qwen3.5 0.8B / 2B (GGUF Q4_K_M + Bild-Projektor F16) über
+  llama.cpp (Crate llama-cpp-2, fest eingebaut). Es werden nur die
+  Wahrscheinlichkeiten der erlaubten Antwortwörter verglichen (wirkt wie
+  eine Grammatik und liefert die Sicherheit). "Nachdenken" ist
+  abgeschaltet. Bilder höchstens 256 Bild-Token.
+- llama.cpp ist für AVX2/FMA übersetzt; ältere Prozessoren erkennt das
+  Programm und nutzt dann nur Regeln und Bildmodell.
+- Prüfsummen: BLAKE3 in modelle.json; geprüfte Dateien merkt sich die
+  Datenbank (Größe + Änderungszeit), F31.
+- Empfehlung: größtes Sprachmodell, das höchstens ein Drittel des
+  Arbeitsspeichers braucht (8 GB -> Qwen3.5 2B). Nach dem KI-Testsatz des
+  Auftraggebers wird die Regel überprüft.
+- Getestet im GitHub-Bau (Job "modelle") mit erzeugten Testbildern und
+  -dokumenten; die Modelle werden dort von Hugging Face geladen.
+- Prüfauftrag A4 (eine Laufzeit für beide Stufen): nicht umgesetzt –
+  SigLIP läuft über Candle, Qwen über llama.cpp. Beide sind fest
+  eingebaut; es ist trotzdem nie mehr als ein Modell geladen.

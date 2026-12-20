@@ -1,5 +1,5 @@
 PROJEKT: Dateisortierer mit Duplikaterkennung
-Stand: 20.12.2026 | Version der Anforderungen: 1.2 (FREIGEGEBEN)
+Stand: 20.12.2026 | Version der Anforderungen: 1.3 (FREIGEGEBEN)
 Änderungen ab jetzt nur mit Eintrag im Entscheidungsprotokoll und neuer
 Versionsnummer (1.1, 1.2 ...).
 Prioritäten: [M] = Muss (Version 1), [S] = Soll (später), [K] = Kann
@@ -134,12 +134,14 @@ F24 [M] Ablauf: (geändert 0.7; 0.9: S -> M)
           Danach fragt das Programm: "Sollen die Dateien jetzt zusätzlich
           mit der lokalen KI analysiert und nach Themen sortiert werden?"
           Bei "Ja":
-          Stufe 2 - Schnelle KI-Einteilung aller Bilder nach Themen
-                    (Bildklassifikation, z. B. Screenshot, Dokument-Scan,
-                    Landschaft, Personen, Essen).
-          Stufe 3 - Genaue Analyse mit lokalem Bild-Sprachmodell (LLM) für
-                    Bilder, die Stufe 2 nicht sicher zuordnen konnte, und
-                    für Dokumente (Textinhalt, F27).
+          Stufe 2 - Schnelle Erkennung: Regeln ohne Modell (Kamera-Daten,
+                    Dateiname, Bildschirmmaße, Stichwörter im Text auf
+                    Deutsch und Englisch) und kleines Bildmodell für alle
+                    Bilder (Screenshot, Foto, Dokument-Foto).
+          Stufe 3 - Genaue Analyse mit lokalem Bild-Sprachmodell (LLM) nur
+                    für Bilder und Dokumente, die Stufe 2 nicht sicher
+                    zuordnen konnte (F27). Abschaltbar (F30).
+          (geändert 1.3)
           Vorschau -> Bestätigung -> Ausführung (S1). Stufe 2 und 3 sind
           unterbrechbar und fortsetzbar (wie F4). Die Frage kann auch
           später über das Menü erneut gestartet werden.
@@ -150,33 +152,39 @@ F24 [M] Ablauf: (geändert 0.7; 0.9: S -> M)
           (geändert 0.9)
 F25 [M] KI-Ergebnisse sind nur Vorschläge: Sie werden mit einer
         Sicherheitsangabe angezeigt und erst nach Bestätigung umgesetzt
-        (S1). Unsichere Ergebnisse landen in "_Unklar" bzw. bleiben, wo
-        sie sind.
+        (S1). Unsichere Ergebnisse bleiben, wo sie sind (kein Ordner
+        "_Unklar"). In der Vorschau kann jeder Vorschlag weggelassen
+        werden; weggelassene Dateien werden nicht erneut vorgeschlagen.
+        (geändert 1.3)
 F26 [M] KI-Ergebnisse werden in der Datenbank gespeichert. Jede Datei wird
         nur einmal analysiert, solange sie sich nicht ändert (F5).
 F27 [M] Dokumente: Für die Einordnung wird zuerst der vorhandene Text
         gelesen (PDF, Office-Dateien). Ist der ausgelesene Text unbrauchbar
-        (z. B. Zeichensalat bei PDFs), kommt das Dokument nach "_Unklar".
-        (geändert 0.9) Texterkennung (OCR) für gescannte Dokumente: [K].
+        (z. B. Zeichensalat oder eingescannte PDFs ohne Text), bleibt das
+        Dokument liegen. Deutsch und Englisch werden erkannt. PDF-Text
+        wird in einem Hilfsprozess mit Zeitlimit gelesen. (geändert 1.3)
+        Texterkennung (OCR) für gescannte Dokumente: [K].
 F28 [M] Themen-Sortierung: Das Thema wird als Ebene unter der Kategorie
-        eingefügt, damit Zusammengehöriges zusammenliegt: (geändert 0.7)
-          Ziel\Fotos\<Thema>\<JJJJ>\<MM>\   z. B. Ziel\Fotos\Urlaub\2024\07\
-          Ziel\Dokumente\<Thema>\<JJJJ>\    z. B. Ziel\Dokumente\Rechnungen\2024\
-        Die Themenliste ist vorgegeben und in der Oberfläche anpassbar.
-        Vorschlag Fotos: Urlaub/Reisen, Personen/Familie, Feiern, Natur/
-        Landschaft, Tiere, Essen, Screenshots, Dokument-Fotos, Sonstiges.
-        Vorschlag Dokumente: Rechnungen, Verträge, Behörden, Bank/
-        Versicherung, Arbeit/Bewerbung, Anleitungen, Sonstiges.
-        Andere Dateiarten (Videos, Musik, Archive): Themen nur, soweit aus
-        Namen und Metadaten ableitbar (z. B. Musik nach Interpret aus Tags).
+        eingefügt, damit Zusammengehöriges zusammenliegt. Für Version 1
+        sind es vier Themen (geändert 1.3, Wunsch Auftraggeber):
+          Screenshots (Bildschirminhalte, Memes) -> Ziel\Fotos\Screenshots\JJJJ\MM\
+          Eigene Fotos (Personen, Landschaften, Objekte)
+                                          -> Ziel\Fotos\Eigene Fotos\JJJJ\MM\
+          Rechnungen                      -> Ziel\Dokumente\Rechnungen\JJJJ\
+          Verträge                        -> Ziel\Dokumente\Verträge\JJJJ\
+        Eingeordnet wird nach Inhalt, nicht nach Dateityp: das Foto einer
+        Rechnung kommt zu den Rechnungen. Weitere Themen: später [S].
+        Andere Dateiarten (Videos, Musik, Archive) bleiben unberührt.
 F29 (verworfen 0.8) Urlaubserkennung über GPS/Datum. Grund: Bedienung
         soll einfach bleiben. Urlaubsfotos erkennt nur die KI (F28).
-F30 [M] Modus der genauen Analyse (Stufe 3) wählbar: (neu 0.9)
-          "Schnell"    - kleines Bild-Sprachmodell
-          "Gründlich"  - größeres, genaueres Bild-Sprachmodell
-        Angeboten wird nur, was im Modellordner vorhanden ist (N6). Das
-        Programm empfiehlt anhand des Arbeitsspeichers einen Modus.
-        Modelle: siehe KI_Modellanalyse.
+F30 [M] Sprachmodell der genauen Analyse (Stufe 3) wählbar: (geändert 1.3)
+        Auswahlliste aller Sprachmodelle im Modellordner (N6) mit Hinweis
+        auf Tempo und Arbeitsspeicher, dazu "Nur schnelle Erkennung, ohne
+        Sprachmodell". Das Programm empfiehlt anhand des Arbeitsspeichers
+        ein Modell. Das kleine Bildmodell der Stufe 2 ist fest.
+        Mitgeliefert: Qwen3.5 0.8B ("schnell") und Qwen3.5 2B
+        ("gründlich"); weitere GGUF-Modelle können in den Ordner gelegt
+        werden. Modelle: siehe KI_Modellanalyse.
 F31 [M] Fehlen Modelldateien oder sind sie beschädigt (Prüfung über
         Prüfsumme), meldet das Programm das verständlich und schaltet nur
         die betroffene KI-Funktion ab. Alles andere funktioniert weiter.
@@ -448,6 +456,12 @@ Datum      | Entscheidung                                   | Begründung       
 20.12.2026 | M4 ohne Zwischenschritt (alles in einem)       | Wunsch Auftraggeber                           | Auftraggeber
 20.12.2026 | N7 Kommandozeile M -> S                        | Oberfläche genügt                             | Auftraggeber
 20.12.2026 | M5 = offene Muss-Punkte (F2, F3, S9, S10, N5) + Sammelliste | Oberfläche gab es schon ab M1     | Claude + Auftraggeber
+20.12.2026 | KI zunächst nur vier Themen (F28)              | Wunsch Auftraggeber                           | Auftraggeber
+20.12.2026 | Unklare Fälle bleiben liegen, kein _Unklar (F25, F27) | Wunsch Auftraggeber                    | Auftraggeber
+20.12.2026 | Modell im Programm wählbar, auch "nur schnell" (F30) | Wunsch Auftraggeber                     | Auftraggeber
+20.12.2026 | KI erkennt deutsche und englische Inhalte      | Wunsch Auftraggeber                           | Auftraggeber
+20.12.2026 | Oberfläche bleibt deutsch                      | englische Oberfläche vorerst nicht nötig      | Auftraggeber
+20.12.2026 | Modelle über den GitHub-Bau laden und testen   | keine Freigabe von huggingface.co nötig       | Auftraggeber
 
 === 8. ÄNDERUNGSVERLAUF ===
 0.1  17.12.2026  Erste Fassung (Claude)
@@ -462,3 +476,5 @@ Datum      | Entscheidung                                   | Begründung       
 1.0  19.12.2026  Freigabe durch Auftraggeber (inhaltlich identisch mit 0.9)
 1.1  20.12.2026  S2 geändert (Quarantäne-Ort), F32 Datenbank-Ort, F33 Quarantäne-Journal
 1.2  20.12.2026  N7 -> S; Umsetzung S9 beschrieben
+1.3  20.12.2026  KI (M6): vier Themen (F28), unklar bleibt liegen (F25, F27),
+                 Modellauswahl (F30), Stufen beschrieben (F24)

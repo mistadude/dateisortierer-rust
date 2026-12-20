@@ -142,9 +142,16 @@ fn ohne_modelle_nur_regeln() {
     assert!(ziel("doc2.docx").starts_with(b.join("Dokumente/Verträge")));
     assert_eq!(ziel("doc2.docx").parent().unwrap().parent().unwrap(), b.join("Dokumente/Verträge"));
 
+    // Nutzer lässt einen Vorschlag weg -> wird gemerkt, nicht erneut vorgeschlagen
+    let mut plan = plan;
+    let i = plan.aktionen.iter().position(|a| a.quelle.ends_with("bild.png")).unwrap();
+    let weg = plan.aktionen.remove(i);
+    ki::analyse::ablehnen(&u.db, &[weg.quelle.clone()]).unwrap();
+
     // Ausführen (erst nach Bestätigung in der Oberfläche) [F25]
     let bericht = kern::aktionen::ausfuehren(&plan, &u.db, &abbruch, &mut |_| {}).unwrap();
-    assert_eq!(bericht.erfolgreich, 6);
+    assert_eq!(bericht.erfolgreich, 5);
+    assert!(weg.quelle.exists());
     assert!(b.join("Fotos/Eigene Fotos/2021/08/IMG_0001.jpg").exists());
     assert!(b.join("Fotos/2024/03/IMG-20240301-WA0001.png").exists(), "unklare Dateien bleiben liegen");
     assert!(!b.join("Fotos/2021").exists(), "leer gewordene Ordner werden entfernt");
@@ -157,7 +164,7 @@ fn ohne_modelle_nur_regeln() {
     // Rückgängig über den Verlauf
     let lauf = bericht.lauf_id;
     let rueck = kern::aktionen::rueckgaengig_planen(&u.db, lauf).unwrap();
-    assert_eq!(rueck.aktionen.len(), 6);
+    assert_eq!(rueck.aktionen.len(), 5);
 }
 
 /// Mit echten Modellen – läuft nur, wenn der Modellordner angegeben ist
