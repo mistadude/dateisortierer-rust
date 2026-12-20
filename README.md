@@ -10,8 +10,8 @@ ohne dass Daten verloren gehen. Optional mit lokaler KI zur Themen-Sortierung.
 |---|---|---|
 | M1 | Oberfläche + Scannen + Duplikatbericht (nur lesen) | erledigt (Linux getestet) |
 | M2 | Datenbank, Fortsetzen, erneuter Scan nur geänderter Dateien | erledigt |
-| M3 | Plan, Journal, Quarantäne, sicheres Verschieben | **zum Test** |
-| M4 | Sortieren nach Typ und Datum (inkl. EXIF) | offen |
+| M3 | Plan, Journal, Quarantäne, sicheres Verschieben | erledigt |
+| M4 | Sortieren nach Typ und Datum (inkl. EXIF), Quarantäne-Ort, Datenbank-Ort, Quarantäne-Journal | **zum Test** |
 | M5 | Oberfläche für alle Funktionen | offen |
 | M6 | KI-Themensortierung | offen |
 | M7 | Auslieferung Windows + Linux, Anleitung | offen |
@@ -23,7 +23,7 @@ Repositorys). Hinweise zum Start: `LIESMICH.txt`.
 
 ## Projektdokumente
 
-- [docs/ANFORDERUNGEN.txt](docs/ANFORDERUNGEN.txt) – Anforderungen (Version 1.0, freigegeben)
+- [docs/ANFORDERUNGEN.txt](docs/ANFORDERUNGEN.txt) – Anforderungen (Version 1.1, freigegeben)
 - [docs/ARCHITEKTUR.txt](docs/ARCHITEKTUR.txt) – Architektur
 - [docs/KI_MODELLANALYSE.txt](docs/KI_MODELLANALYSE.txt) – Auswahl der KI-Modelle
 - [docs/SAMMELLISTE.txt](docs/SAMMELLISTE.txt) – kleine Verbesserungen für die nächsten Meilensteine

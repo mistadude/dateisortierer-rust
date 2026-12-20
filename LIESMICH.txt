@@ -1,35 +1,37 @@
-DATEISORTIERER – Version 0.3 (Meilenstein M3: Quarantäne)
-==========================================================
+DATEISORTIERER – Version 0.4 (Meilenstein M4: Sortieren)
+=========================================================
 
-WAS DIESE VERSION KANN
-- Einen oder mehrere Ordner (auch ganze Laufwerke) nach Duplikaten
-  durchsuchen. Duplikate werden am INHALT erkannt, nicht am Namen.
-- Ergebnisse werden gespeichert: Eine erneute Suche liest nur neue oder
-  geänderte Dateien; eine abgebrochene Suche kann fortgesetzt werden.
-- NEU: Je Duplikatgruppe wählen, welches Exemplar bleibt (Vorschlag: das
-  älteste). Die übrigen werden in eine QUARANTÄNE verschoben – nicht
-  gelöscht. Vorher zeigt eine Vorschau genau, was passiert; verschoben wird
-  erst nach Bestätigung.
-- NEU: "Quarantäne verwalten": Dateien zurückholen oder – nach
-  ausdrücklicher Bestätigung – endgültig löschen.
-- NEU: Wird das Programm während des Verschiebens beendet (Absturz,
-  Stromausfall, USB-Kabel gezogen), räumt es beim nächsten Start sauber auf.
+ABLAUF
+1. Ordner wählen (auch ganze Laufwerke, auch USB-Festplatten).
+2. "Duplikate suchen": Duplikate werden am INHALT erkannt. Ergebnisse
+   werden gespeichert – eine erneute Suche liest nur Neues/Geändertes.
+3. Je Gruppe wählen, was bleibt (Vorschlag: das älteste Exemplar; Namen
+   wie "Kopie von ..." kommen bevorzugt in die Quarantäne). Die übrigen
+   werden in die QUARANTÄNE verschoben – nicht gelöscht.
+4. "Dateien sortieren": nach Typ und Datum, z. B.
+   Sortiert\Fotos\2024\03\  (Fotos nach Aufnahmedatum, auch HEIC/RAW).
+Vor jeder Änderung zeigt eine Vorschau genau, was passiert. Verändert wird
+erst nach Bestätigung. Vorhandene Dateien werden nie überschrieben.
 
-WO LIEGT DIE QUARANTÄNE?
-Immer auf demselben Laufwerk wie die Datei (dann ist Verschieben nur ein
-Umbenennen und geht schnell):
-  Windows:  z. B. E:\_Quarantaene\2026-12-20_0812\
-  Linux:    USB-Platte: /media/<name>/<Platte>/_Quarantaene/...
-            Systemplatte: ~/_Quarantaene/... (im Benutzerordner)
-Jede Quarantäne enthält eine Datei manifest.jsonl mit dem Ursprungsort
-jeder Datei.
+WO LIEGT WAS?
+- Quarantäne: standardmäßig im durchsuchten Ordner, z. B.
+  E:\Fotos\_Quarantaene\2026-12-20_0812\ – änderbar unter "Einstellungen".
+  Jede Quarantäne hat ein eigenes Protokoll (manifest.jsonl). Zurückholen
+  klappt dadurch auch an einem anderen Computer ("Quarantäne verwalten",
+  ggf. "Weiteren Ordner durchsuchen ...").
+- Sortiert: standardmäßig im Unterordner "Sortiert" des gewählten Ordners,
+  oder in einem eigenen Zielordner.
+- Datenbank (Gedächtnis des Programms, keine Dateiinhalte):
+  Standard  Windows: %APPDATA%\Dateisortierer\dateisortierer.db
+            Linux:   ~/.local/share/dateisortierer/dateisortierer.db
+  Unter "Einstellungen" umstellbar auf den Programmordner (neben
+  Dateisortierer.exe), z. B. für den Betrieb vom USB-Stick.
 
-GESPEICHERTE DATEN
-Windows: %APPDATA%\Dateisortierer\dateisortierer.db
-Linux:   ~/.local/share/dateisortierer/dateisortierer.db
-Diese Datei enthält auch das Protokoll aller Verschiebungen. Bitte nur
-löschen, wenn die Quarantäne leer ist – sonst geht die Möglichkeit zum
-Zurückholen verloren (die Dateien selbst bleiben erhalten).
+RÜCKGÄNGIG
+- Quarantäne: "Quarantäne verwalten" -> "Zurückholen".
+- Sortieren: "Verlauf" -> "Rückgängig machen".
+- Wird das Programm während des Verschiebens beendet (Absturz,
+  Stromausfall, Kabel gezogen), räumt es beim nächsten Start sauber auf.
 
 STARTEN
 Windows:  ZIP entpacken, im Ordner "Dateisortierer" Doppelklick auf
@@ -49,8 +51,8 @@ Linux (Terminal im Ordner "Dateisortierer"):
     ./testdaten ~/Schreibtisch
 Danach im Dateisortierer den neuen Ordner "Dateisortierer-Testdaten"
 auswählen und "Duplikate suchen" klicken. Das Hilfsprogramm zeigt an,
-welches Ergebnis zu erwarten ist. Zum Ausprobieren der Quarantäne bitte
-nur diese Testdaten oder Kopien verwenden.
+welches Ergebnis zu erwarten ist. Zum Ausprobieren von Quarantäne und
+Sortieren bitte zuerst nur diese Testdaten oder Kopien verwenden.
 
 RÜCKMELDUNG
 Bitte notieren: Betriebssystem, durchsuchter Ordner/Laufwerk

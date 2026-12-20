@@ -226,7 +226,10 @@ fn durchlauf(
         if k.vorhanden {
             continue;
         }
-        gelesen_ids.insert(k.id);
+        // Anfang/Ende wurden in diesem Durchlauf schon gelesen: nicht doppelt zählen
+        if !gelesen_ids.insert(k.id) {
+            bytes_gelesen = bytes_gelesen.saturating_sub(k.groesse.min(2 * TEIL_BYTES));
+        }
         let vorher = bytes_erl;
         // Große Dateien (ab 1 MB) immer sofort melden: höchstens eine
         // Meldung je MB, die Anzeige springt nicht.

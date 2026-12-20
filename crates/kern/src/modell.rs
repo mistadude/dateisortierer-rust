@@ -114,6 +114,7 @@ pub enum Phase {
     VollHash,
     Hardlinks,
     Verschieben,
+    Planen,
 }
 
 impl Phase {
@@ -124,6 +125,7 @@ impl Phase {
             Phase::VollHash => "Vollständiger Inhaltsvergleich",
             Phase::Hardlinks => "Hardlinks prüfen",
             Phase::Verschieben => "Dateien verschieben",
+            Phase::Planen => "Vorschau wird erstellt (Dateien und Aufnahmedaten lesen)",
         }
     }
 }

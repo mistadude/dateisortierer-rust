@@ -10,7 +10,10 @@ pub mod bericht;
 pub mod format;
 pub mod hash;
 pub mod modell;
+pub mod quarantaene;
 pub mod scan;
+pub mod sortieren;
+pub mod speicherort;
 
 pub use analyse::analysieren;
 pub use modell::*;

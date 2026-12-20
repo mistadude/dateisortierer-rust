@@ -5,7 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use kern::aktionen::{self, Auswahl, GeplanteAktion, LaufArt, Plan};
+use kern::aktionen::{self, Auswahl, GeplanteAktion, LaufArt, Plan, QuarantaeneOrt};
+use kern::quarantaene;
 use kern::{analysieren, ScanOptionen};
 
 fn schreibe(p: &Path, inhalt: &[u8]) {
@@ -52,7 +53,8 @@ fn quarantaene_rueckgaengig_und_leeren() {
 
     let e = suchen(&u);
     assert_eq!(e.gruppen.len(), 1);
-    let plan = aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), Some(&u.quarantaene_basis));
+    let plan =
+        aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), &QuarantaeneOrt::Eigener(u.quarantaene_basis.clone()));
     assert_eq!(plan.aktionen.len(), 2);
     assert!(plan.hinweise.is_empty(), "{:?}", plan.hinweise);
     assert!(plan.aktionen.iter().all(|a| a.gleiches_laufwerk));
@@ -73,9 +75,10 @@ fn quarantaene_rueckgaengig_und_leeren() {
     // erneute Suche: keine Duplikate mehr
     assert!(suchen(&u).gruppen.is_empty());
 
-    // Rückgängig: alles wieder an Ort und Stelle
-    let lauf = b.lauf_id;
-    let rplan = aktionen::rueckgaengig_planen(&u.db, lauf).unwrap();
+    // Zurückholen über das Journal auf der Platte
+    let qs = quarantaene::finden(std::slice::from_ref(&u.quarantaene_basis));
+    assert_eq!(qs.len(), 1);
+    let rplan = quarantaene::rueckholen_planen(&qs[0]);
     assert_eq!(rplan.aktionen.len(), 2);
     let rb = ausfuehren(&u, &rplan);
     assert_eq!(rb.erfolgreich, 2, "{:?}", rb.fehler);
@@ -83,17 +86,19 @@ fn quarantaene_rueckgaengig_und_leeren() {
         assert_eq!(fs::read(u.daten.join(p)).unwrap(), b"Fotoinhalt");
     }
     assert!(!qordner.exists(), "leerer Quarantäne-Ordner wird entfernt");
-    assert!(aktionen::quarantaene_laeufe(&u.db).unwrap().is_empty());
+    assert!(quarantaene::finden(std::slice::from_ref(&u.quarantaene_basis)).is_empty());
 
     // Nochmal in Quarantäne, dann endgültig leeren
     let e = suchen(&u);
-    let plan = aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), Some(&u.quarantaene_basis));
-    let b = ausfuehren(&u, &plan);
-    assert_eq!(aktionen::quarantaene_laeufe(&u.db).unwrap().len(), 1);
-    let lb = aktionen::quarantaene_leeren(&u.db, b.lauf_id).unwrap();
+    let plan =
+        aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), &QuarantaeneOrt::Eigener(u.quarantaene_basis.clone()));
+    ausfuehren(&u, &plan);
+    let qs = quarantaene::finden(std::slice::from_ref(&u.quarantaene_basis));
+    assert_eq!(qs.len(), 1);
+    let lb = quarantaene::leeren(&qs[0]);
     assert_eq!(lb.erfolgreich, 2);
     assert!(!plan.zielordner[0].exists());
-    assert!(aktionen::quarantaene_laeufe(&u.db).unwrap().is_empty());
+    assert!(quarantaene::finden(std::slice::from_ref(&u.quarantaene_basis)).is_empty());
     let uebrig = ["a/Foto.jpg", "b/Foto.jpg", "c/Kopie.jpg"].iter().filter(|p| u.daten.join(p).exists()).count();
     assert_eq!(uebrig, 1, "das behaltene Exemplar bleibt unangetastet");
 }
@@ -107,7 +112,8 @@ fn veraenderte_dateien_werden_nicht_bewegt() {
     std::thread::sleep(std::time::Duration::from_millis(20));
     fs::write(u.daten.join("x2.txt"), b"anders").unwrap();
     fs::write(u.daten.join("x1.txt"), b"anders").unwrap();
-    let plan = aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), Some(&u.quarantaene_basis));
+    let plan =
+        aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), &QuarantaeneOrt::Eigener(u.quarantaene_basis.clone()));
     assert!(plan.aktionen.is_empty());
     assert_eq!(plan.hinweise.len(), 1);
 }
@@ -145,10 +151,13 @@ fn nie_ueberschreiben_und_kopieren_ueber_laufwerke() {
             mtime_ns: kern::scan::zeit_ns(Some(mtime)),
             hash: None,
             gleiches_laufwerk: false,
+            quelle_behalten: false,
         }],
         hinweise: vec![],
+        warnungen: vec![],
         zielordner: vec![],
         bezug: None,
+        aufraeumen: vec![],
     };
     let b = ausfuehren(&u, &plan);
     assert_eq!(b.erfolgreich, 1, "{:?}", b.fehler);
@@ -241,4 +250,182 @@ fn absturz_nach_gepruefter_kopie_vor_loeschen() {
     aktionen::nach_absturz_aufraeumen(&u.db).unwrap();
     assert!(!q.exists() && z.exists());
     assert_eq!(zustand_der_letzten_aktion(&u.db), "abgeschlossen");
+}
+
+// ------------------------------------------------------------- M4 ---
+
+#[test]
+fn quarantaene_standardmaessig_im_quellordner() {
+    let u = umgebung();
+    schreibe(&u.daten.join("a/x.txt"), b"gleich");
+    schreibe(&u.daten.join("b/x.txt"), b"gleich");
+    let e = suchen(&u);
+    let plan = aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), &QuarantaeneOrt::Quellordner);
+    assert_eq!(plan.aktionen.len(), 1);
+    let quelle = plattform::normalisieren(&u.daten).unwrap();
+    assert!(plan.zielordner[0].starts_with(quelle.join("_Quarantaene")), "{:?}", plan.zielordner);
+    let b = ausfuehren(&u, &plan);
+    assert_eq!(b.erfolgreich, 1);
+    // erneute Suche: Quarantäne im Quellordner wird übersprungen
+    assert!(suchen(&u).gruppen.is_empty());
+}
+
+#[test]
+fn zurueckholen_ohne_datenbank_und_mit_anderem_laufwerksbuchstaben() {
+    let u = umgebung();
+    schreibe(&u.daten.join("Fotos/a.jpg"), b"Bild");
+    schreibe(&u.daten.join("Fotos/Kopie von a.jpg"), b"Bild");
+    let e = suchen(&u);
+    let plan = aktionen::quarantaene_planen(&e, &alle_mit_standard(&e), &QuarantaeneOrt::Quellordner);
+    assert!(plan.aktionen[0].quelle.ends_with("Kopie von a.jpg"), "Kopie kommt in die Quarantäne");
+    ausfuehren(&u, &plan);
+
+    // "Andere Platte / anderer Computer": ganzen Ordner verschieben, Datenbank weg
+    fs::remove_file(&u.db).unwrap();
+    let neu = u.quarantaene_basis.join("andere_platte");
+    fs::rename(&u.daten, &neu).unwrap();
+    let qs = quarantaene::finden(std::slice::from_ref(&neu));
+    assert_eq!(qs.len(), 1);
+    assert!(
+        qs[0].dateien[0].ursprung.starts_with(&neu),
+        "Ursprung relativ zur neuen Lage: {:?}",
+        qs[0].dateien[0].ursprung
+    );
+    let rplan = quarantaene::rueckholen_planen(&qs[0]);
+    let rb = ausfuehren(&u, &rplan);
+    assert_eq!(rb.erfolgreich, 1, "{:?}", rb.fehler);
+    assert_eq!(fs::read(neu.join("Fotos/Kopie von a.jpg")).unwrap(), b"Bild");
+    assert!(!neu.join("_Quarantaene").exists());
+}
+
+fn sortieren(u: &Umgebung, kopieren: bool, leere: bool) -> Plan {
+    let opt = kern::sortieren::SortOptionen {
+        quellen: vec![u.daten.clone()],
+        ziel: kern::sortieren::Ziel::JeQuelle("Sortiert".into()),
+        kopieren,
+        aufnahmedatum: true,
+        leere_ordner_entfernen: leere,
+        datenbank: u.db.clone(),
+    };
+    kern::sortieren::planen(&opt, &AtomicBool::new(false), &mut |_| {}).unwrap()
+}
+
+fn setze_zeit(p: &Path, jahr: i32, monat: u32) {
+    use chrono::TimeZone;
+    let t = chrono::Local.with_ymd_and_hms(jahr, monat, 15, 12, 0, 0).unwrap();
+    fs::File::options().write(true).open(p).unwrap().set_modified(t.into()).unwrap();
+}
+
+#[test]
+fn sortieren_nach_typ_und_datum_mit_konflikten_und_rueckgaengig() {
+    let u = umgebung();
+    schreibe(&u.daten.join("Handy/IMG_1.jpg"), b"foto1");
+    setze_zeit(&u.daten.join("Handy/IMG_1.jpg"), 2024, 3);
+    schreibe(&u.daten.join("Downloads/Rechnung.pdf"), b"Januar");
+    setze_zeit(&u.daten.join("Downloads/Rechnung.pdf"), 2023, 1);
+    schreibe(&u.daten.join("Alt/Rechnung.pdf"), b"Februar"); // gleicher Name, anderer Inhalt
+    setze_zeit(&u.daten.join("Alt/Rechnung.pdf"), 2023, 1);
+    schreibe(&u.daten.join("Alt/Thumbs.db"), b"x");
+
+    let plan = sortieren(&u, false, true);
+    assert_eq!(plan.aktionen.len(), 4, "{:?}", plan.aktionen.iter().map(|a| &a.ziel).collect::<Vec<_>>());
+    let ziel = plattform::normalisieren(&u.daten).unwrap().join("Sortiert");
+    let ziele: Vec<_> = plan.aktionen.iter().map(|a| a.ziel.strip_prefix(&ziel).unwrap().to_path_buf()).collect();
+    assert!(ziele.contains(&Path::new("Fotos/2024/03/IMG_1.jpg").to_path_buf()), "{ziele:?}");
+    assert!(ziele.contains(&Path::new("Dokumente/2023/01/Rechnung.pdf").to_path_buf()));
+    assert!(ziele.contains(&Path::new("Dokumente/2023/01/Rechnung (2).pdf").to_path_buf()));
+
+    let b = ausfuehren(&u, &plan);
+    assert_eq!(b.erfolgreich, 4, "{:?}", b.fehler);
+    assert!(ziel.join("Fotos/2024/03/IMG_1.jpg").exists());
+    assert!(!u.daten.join("Handy").exists(), "leere Ordner wurden entfernt");
+    assert!(b.ordner_entfernt >= 2);
+
+    // zweiter Lauf: Zielordner wird nicht erneut einsortiert
+    assert!(sortieren(&u, false, false).aktionen.is_empty());
+
+    // gleicher Name + gleicher Inhalt am Ziel -> "bereits vorhanden"
+    schreibe(&u.daten.join("Neu/IMG_1.jpg"), b"foto1");
+    setze_zeit(&u.daten.join("Neu/IMG_1.jpg"), 2024, 3);
+    let p = sortieren(&u, false, false);
+    assert!(p.aktionen.is_empty());
+    assert!(p.hinweise.iter().any(|h| h.meldung.contains("Bereits am Ziel vorhanden")));
+
+    // Rückgängig
+    let r = aktionen::rueckgaengig_planen(&u.db, b.lauf_id).unwrap();
+    assert_eq!(r.aktionen.len(), 4);
+    let rb = ausfuehren(&u, &r);
+    assert_eq!(rb.erfolgreich, 4, "{:?}", rb.fehler);
+    assert_eq!(fs::read(u.daten.join("Alt/Rechnung.pdf")).unwrap(), b"Februar");
+    assert_eq!(fs::read(u.daten.join("Downloads/Rechnung.pdf")).unwrap(), b"Januar");
+}
+
+#[test]
+fn sortieren_im_kopiermodus_behaelt_originale() {
+    let u = umgebung();
+    schreibe(&u.daten.join("lied.mp3"), b"musik");
+    let plan = sortieren(&u, true, true);
+    assert!(plan.aufraeumen.is_empty(), "im Kopiermodus wird nichts aufgeräumt");
+    let b = ausfuehren(&u, &plan);
+    assert_eq!(b.erfolgreich, 1, "{:?}", b.fehler);
+    assert!(u.daten.join("lied.mp3").exists());
+    assert_eq!(fs::read(&plan.aktionen[0].ziel).unwrap(), b"musik");
+}
+
+#[test]
+fn sortieren_haelt_hashes_in_der_datenbank() {
+    let u = umgebung();
+    schreibe(&u.daten.join("a/v.bin"), &vec![3u8; 300_000]);
+    schreibe(&u.daten.join("b/v.bin"), &vec![3u8; 300_000]);
+    assert_eq!(suchen(&u).gruppen.len(), 1);
+    let b = ausfuehren(&u, &sortieren(&u, false, false));
+    assert_eq!(b.erfolgreich, 2);
+    let e = suchen(&u);
+    assert_eq!(e.gruppen.len(), 1);
+    assert_eq!(e.bytes_gelesen, 0, "nach dem Sortieren muss nichts neu gelesen werden");
+}
+
+#[test]
+fn exif_aufnahmedatum_wird_gelesen() {
+    // Minimales JPEG mit EXIF-Feld DateTimeOriginal erzeugen
+    use exif::experimental::Writer;
+    use exif::{Field, In, Tag, Value};
+    let feld = Field {
+        tag: Tag::DateTimeOriginal,
+        ifd_num: In::PRIMARY,
+        value: Value::Ascii(vec![b"2019:07:21 10:00:00".to_vec()]),
+    };
+    let mut w = Writer::new();
+    w.push_field(&feld);
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    w.write(&mut tiff, false).unwrap();
+    let tiff = tiff.into_inner();
+    let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    let laenge = (tiff.len() + 8) as u16;
+    jpg.extend_from_slice(&laenge.to_be_bytes());
+    jpg.extend_from_slice(b"Exif\0\0");
+    jpg.extend_from_slice(&tiff);
+    jpg.extend_from_slice(&[0xFF, 0xD9]);
+    let u = umgebung();
+    let p = u.daten.join("urlaub.jpg");
+    schreibe(&p, &jpg);
+    setze_zeit(&p, 2025, 11); // Änderungsdatum anders als Aufnahmedatum
+    assert_eq!(kern::sortieren::aufnahmedatum(&p), Some((2019, 7)));
+    let plan = sortieren(&u, false, false);
+    assert!(plan.aktionen[0].ziel.ends_with("Fotos/2019/07/urlaub.jpg"), "{:?}", plan.aktionen[0].ziel);
+}
+
+#[test]
+fn speicherort_umziehen() {
+    let t = tempfile::tempdir().unwrap();
+    let alt = t.path().join("alt.db");
+    datenbank::Datenbank::oeffnen(&alt).unwrap().einstellung_setzen("x", Some("1")).unwrap();
+    // Umzug in den Programmordner (hier: Ordner der Test-Programmdatei)
+    let ziel = kern::speicherort::umziehen(&alt, kern::speicherort::DbOrt::Programmordner, true).unwrap();
+    assert!(!alt.exists());
+    assert_eq!(datenbank::Datenbank::oeffnen(&ziel).unwrap().einstellung("x").unwrap().as_deref(), Some("1"));
+    assert_eq!(kern::speicherort::aktuell().unwrap().0, kern::speicherort::DbOrt::Programmordner);
+    fs::remove_file(&ziel).unwrap();
+    let _ = fs::remove_file(ziel.with_extension("db-wal"));
+    let _ = fs::remove_file(ziel.with_extension("db-shm"));
 }

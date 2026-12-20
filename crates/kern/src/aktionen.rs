@@ -18,16 +18,15 @@ use std::time::{Duration, Instant};
 use datenbank::{AktionEintrag, Datenbank, LaufEintrag};
 
 use crate::modell::*;
+use crate::quarantaene;
+pub use crate::quarantaene::QUARANTAENE;
 use crate::scan::{fehlertext, ns_zeit, zeit_ns};
-
-/// Name des Quarantäne-Ordners an der Laufwerkswurzel [S2].
-pub const QUARANTAENE: &str = "_Quarantaene";
-const MANIFEST: &str = "manifest.jsonl";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaufArt {
     Quarantaene,
     Rueckgaengig,
+    Sortieren,
 }
 
 impl LaufArt {
@@ -35,8 +34,18 @@ impl LaufArt {
         match self {
             LaufArt::Quarantaene => "quarantaene",
             LaufArt::Rueckgaengig => "rueckgaengig",
+            LaufArt::Sortieren => "sortieren",
         }
     }
+}
+
+/// Wo die Quarantäne angelegt wird (Wunsch Auftraggeber 20.12.2026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuarantaeneOrt {
+    /// Standard: im durchsuchten Ordner, z. B. E:\Fotos\_Quarantaene\...
+    Quellordner,
+    /// Vom Nutzer gewählter Ordner.
+    Eigener(PathBuf),
 }
 
 /// Eine geplante Dateibewegung.
@@ -50,6 +59,8 @@ pub struct GeplanteAktion {
     pub hash: Option<String>,
     /// true: Umbenennen auf demselben Laufwerk; false: kopieren + prüfen.
     pub gleiches_laufwerk: bool,
+    /// true: nur kopieren, Original bleibt (Sortieren im Kopier-Modus) [F11].
+    pub quelle_behalten: bool,
 }
 
 /// Ein Plan = der Trockenlauf [S1]: zeigt genau, was passieren wird.
@@ -59,10 +70,14 @@ pub struct Plan {
     pub aktionen: Vec<GeplanteAktion>,
     /// Dateien, die NICHT bewegt werden, mit Grund.
     pub hinweise: Vec<Fehler>,
-    /// Neu anzulegende Zielordner (z. B. Quarantäne je Laufwerk).
+    /// Allgemeine Hinweise zum ganzen Plan (z. B. Cloud-Ordner, anderes Laufwerk).
+    pub warnungen: Vec<String>,
+    /// Neu anzulegende Zielordner (z. B. Quarantäne je Quellordner).
     pub zielordner: Vec<PathBuf>,
     /// Bei Rückgängig: der zurückzudrehende Lauf.
     pub bezug: Option<i64>,
+    /// Nach dem Sortieren leere Ordner hierunter entfernen [F19].
+    pub aufraeumen: Vec<PathBuf>,
 }
 
 impl Plan {
@@ -78,20 +93,53 @@ pub struct Auswahl {
     pub behalten: usize,
 }
 
-/// Standardregel [F9]: die älteste Datei behalten (Zeiten mit höchstens
-/// 2 Sekunden Abstand gelten als gleich alt); bei Gleichstand den
-/// alphabetisch ersten Pfad.
+/// Sieht der Name nach einer Kopie aus? ("Kopie von …", "… - Kopie",
+/// "Copy of …", "… (1)", "… (2)" usw.)
+pub fn sieht_nach_kopie_aus(pfad: &Path) -> bool {
+    let stamm = pfad.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ["kopie von", "copy of", " - kopie", " - copy", "(kopie", "kopie (", "_kopie", "_copy"]
+        .iter()
+        .any(|m| stamm.contains(m))
+        || stamm == "kopie"
+        || stamm.starts_with("kopie ")
+    {
+        return true;
+    }
+    // endet auf "(Zahl)"
+    if let Some(rest) = stamm.strip_suffix(')') {
+        if let Some(pos) = rest.rfind('(') {
+            let zahl = &rest[pos + 1..];
+            return !zahl.is_empty() && zahl.chars().all(|c| c.is_ascii_digit());
+        }
+    }
+    false
+}
+
+/// Standardregel [F9], in dieser Reihenfolge:
+/// 1. die älteste Datei (Zeiten mit höchstens 2 s Abstand gelten als gleich alt)
+/// 2. ein Name, der nicht nach Kopie aussieht ("Kopie von …", "(1)")
+/// 3. der kürzere Pfad
+/// 4. der alphabetisch erste Pfad (eindeutig und wiederholbar)
 pub fn standard_behalten(g: &Gruppe) -> usize {
+    let besser = |a: &Datei, b: &Datei| -> bool {
+        if let (Some(x), Some(y)) = (zeit_ns(a.geaendert), zeit_ns(b.geaendert)) {
+            if (x - y).abs() > 2_000_000_000 {
+                return x < y;
+            }
+        }
+        let (ka, kb) = (sieht_nach_kopie_aus(&a.pfad), sieht_nach_kopie_aus(&b.pfad));
+        if ka != kb {
+            return !ka;
+        }
+        let (la, lb) = (a.pfad.as_os_str().len(), b.pfad.as_os_str().len());
+        if la != lb {
+            return la < lb;
+        }
+        a.pfad < b.pfad
+    };
     let mut beste = 0;
     for i in 1..g.exemplare.len() {
-        let a = &g.exemplare[i].datei;
-        let b = &g.exemplare[beste].datei;
-        let (ta, tb) = (zeit_ns(a.geaendert), zeit_ns(b.geaendert));
-        let aelter = match (ta, tb) {
-            (Some(x), Some(y)) if (x - y).abs() > 2_000_000_000 => x < y,
-            _ => a.pfad < b.pfad,
-        };
-        if aelter {
+        if besser(&g.exemplare[i].datei, &g.exemplare[beste].datei) {
             beste = i;
         }
     }
@@ -112,23 +160,36 @@ fn quarantaene_name(nr: usize, pfad: &Path) -> String {
     format!("{nr:04}_{name}")
 }
 
-/// Ordner, unter dem auf einem Laufwerk die Quarantäne liegt.
-/// Linux-Systemplatte ("/"): im Benutzerordner, damit keine Root-Rechte
-/// nötig sind (Architektur 6.4).
-fn quarantaene_basis(info: &plattform::LaufwerkInfo) -> Option<PathBuf> {
-    if info.wurzel == Path::new("/") {
-        std::env::var_os("HOME").map(PathBuf::from)
-    } else {
-        Some(info.wurzel.clone())
+/// Ordner, unter dem die Quarantäne für eine Datei angelegt wird:
+/// Standard ist der durchsuchte Quellordner, in dem die Datei liegt.
+/// Wurde "/" durchsucht: im Benutzerordner (keine Root-Rechte nötig).
+fn quarantaene_basis(e: &Ergebnis, datei: &Path, ort: &QuarantaeneOrt) -> Option<PathBuf> {
+    match ort {
+        QuarantaeneOrt::Eigener(p) => Some(p.clone()),
+        QuarantaeneOrt::Quellordner => {
+            let q = e
+                .quellen
+                .iter()
+                .filter(|q| plattform::liegt_in(datei, q))
+                .max_by_key(|q| q.components().count())
+                .cloned()
+                .or_else(|| datei.parent().map(Path::to_path_buf))?;
+            if q == Path::new("/") {
+                std::env::var_os("HOME").map(PathBuf::from)
+            } else {
+                Some(q)
+            }
+        }
     }
 }
 
-/// Plan: nicht behaltene Duplikate in die Quarantäne ihres Laufwerks.
-/// `basis_vorgabe` ersetzt die Laufwerkswurzel (für Tests/Einstellungen).
-pub fn quarantaene_planen(e: &Ergebnis, auswahl: &[Auswahl], basis_vorgabe: Option<&Path>) -> Plan {
+/// Plan: nicht behaltene Duplikate in die Quarantäne (Standard: im
+/// jeweiligen Quellordner; sonst im gewählten Ordner).
+pub fn quarantaene_planen(e: &Ergebnis, auswahl: &[Auswahl], ort: &QuarantaeneOrt) -> Plan {
     let stempel = chrono::Local::now().format("%Y-%m-%d_%H%M").to_string();
     let mut aktionen = Vec::new();
     let mut hinweise = Vec::new();
+    let mut warnungen = Vec::new();
     // Quarantäne-Ordner je Basis + laufende Nummer
     let mut ordner: Vec<(PathBuf, PathBuf, usize)> = Vec::new(); // (basis, ordner, nr)
 
@@ -185,15 +246,11 @@ pub fn quarantaene_planen(e: &Ergebnis, auswahl: &[Auswahl], basis_vorgabe: Opti
                 ));
                 continue;
             }
-            let Some(basis) = basis_vorgabe.map(Path::to_path_buf).or_else(|| quarantaene_basis(&info)) else {
+            let Some(basis) = quarantaene_basis(e, &d.pfad, ort) else {
                 hinweise.push(hinweis("Kein Ort für die Quarantäne gefunden"));
                 continue;
             };
             let gleich = plattform::gleiches_laufwerk(&d.pfad, &basis).unwrap_or(false);
-            if !gleich && basis_vorgabe.is_none() {
-                hinweise.push(hinweis("Quarantäne läge auf einem anderen Laufwerk – übersprungen"));
-                continue;
-            }
             let pos = match ordner.iter().position(|(b, _, _)| *b == basis) {
                 Some(p) => p,
                 None => {
@@ -217,16 +274,38 @@ pub fn quarantaene_planen(e: &Ergebnis, auswahl: &[Auswahl], basis_vorgabe: Opti
                 mtime_ns: zeit_ns(d.geaendert),
                 hash: Some(g.hash.clone()),
                 gleiches_laufwerk: gleich,
+                quelle_behalten: false,
             });
         }
     }
-    Plan {
-        art: LaufArt::Quarantaene,
-        aktionen,
-        hinweise,
-        zielordner: ordner.into_iter().map(|(_, o, _)| o).collect(),
-        bezug: None,
+    let zielordner: Vec<PathBuf> = ordner.into_iter().map(|(_, o, _)| o).collect();
+    if aktionen.iter().any(|a| !a.gleiches_laufwerk) {
+        let n = aktionen.iter().filter(|a| !a.gleiches_laufwerk).count();
+        warnungen.push(format!(
+            "{n} Dateien liegen auf einem anderen Laufwerk als die Quarantäne: Sie werden kopiert, geprüft und erst dann am Ursprungsort entfernt. Das dauert länger und braucht freien Platz."
+        ));
+        let bytes: u64 = aktionen.iter().filter(|a| !a.gleiches_laufwerk).map(|a| a.groesse).sum();
+        if let Some(z) = zielordner.first() {
+            if let Ok(frei) = plattform::freier_platz(z) {
+                if frei < bytes {
+                    warnungen.push(format!(
+                        "Am Quarantäne-Ort sind nur {} frei, benötigt werden {}.",
+                        crate::format::groesse(frei),
+                        crate::format::groesse(bytes)
+                    ));
+                }
+            }
+        }
     }
+    for z in &zielordner {
+        if let Some(c) = plattform::cloud_ordner(z) {
+            warnungen.push(format!(
+                "Die Quarantäne {} liegt in einem {c}-Ordner – verschobene Dateien werden dort hochgeladen.",
+                z.display()
+            ));
+        }
+    }
+    Plan { art: LaufArt::Quarantaene, aktionen, hinweise, warnungen, zielordner, bezug: None, aufraeumen: Vec::new() }
 }
 
 fn hinweises_push(h: &mut Vec<Fehler>, p: &Path, e: &io::Error) {
@@ -245,6 +324,10 @@ pub struct LaufBericht {
     /// Wegen Abbruch nicht mehr ausgeführt.
     pub nicht_ausgefuehrt: u64,
     pub dauer: Duration,
+    /// Angelegte Zielordner (Quarantäne bzw. Sortierziel).
+    pub zielordner: Vec<PathBuf>,
+    /// Nach dem Sortieren entfernte leere Ordner [F19].
+    pub ordner_entfernt: u64,
 }
 
 /// Neuen Namen bilden, falls der Zielname belegt ist: "Name (2).ext" [F13].
@@ -294,37 +377,6 @@ fn kopieren_und_pruefen(quelle: &Path, mut ziel_datei: File, ziel: &Path) -> io:
     Ok(())
 }
 
-/// Eine Zeile im Manifest der Quarantäne (Ursprungsort jeder Datei) [S2].
-fn manifest_schreiben(ziel: &Path, quelle: &Path, groesse: u64, hash: Option<&str>) {
-    let Some(ordner) = ziel.parent() else { return };
-    let zeile = format!(
-        "{{\"datei\":{},\"ursprung\":{},\"groesse\":{},\"hash\":{},\"zeit\":{}}}\n",
-        json_text(&ziel.file_name().unwrap_or_default().to_string_lossy()),
-        json_text(&quelle.display().to_string()),
-        groesse,
-        hash.map(json_text).unwrap_or_else(|| "null".into()),
-        json_text(&chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()),
-    );
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(ordner.join(MANIFEST)) {
-        let _ = f.write_all(zeile.as_bytes());
-        let _ = f.sync_all();
-    }
-}
-
-fn json_text(s: &str) -> String {
-    let mut o = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
-        }
-    }
-    o.push('"');
-    o
-}
-
 /// Nach erfolgreicher Bewegung: Journal abschließen und Datei-Eintrag
 /// in DERSELBEN Transaktion nachführen (Architektur 6.2).
 fn abschliessen(
@@ -362,7 +414,7 @@ fn abschliessen(
 }
 
 /// Führt eine einzelne Aktion aus. Fehler betreffen nur diese Datei [S6].
-fn einzeln(db: &Datenbank, id: i64, a: &GeplanteAktion) -> Result<PathBuf, String> {
+fn einzeln(db: &Datenbank, id: i64, a: &GeplanteAktion, art: LaufArt) -> Result<PathBuf, String> {
     // 1. Quelle unverändert?
     let meta = fs::symlink_metadata(&a.quelle).map_err(|e| fehlertext(&e))?;
     if !meta.is_file() || meta.len() != a.groesse {
@@ -389,8 +441,16 @@ fn einzeln(db: &Datenbank, id: i64, a: &GeplanteAktion) -> Result<PathBuf, Strin
             }
         }
     };
-    // 3. Bewegen
-    if a.gleiches_laufwerk {
+    // 3. Quarantäne: zuerst ins Manifest auf der Platte (eigenes Journal)
+    if art == LaufArt::Quarantaene {
+        if let Err(e) = quarantaene::verschoben_eintragen(&ziel, &a.quelle, a.groesse, a.hash.as_deref()) {
+            drop(platzhalter);
+            platzhalter_entfernen(&ziel);
+            return Err(format!("Manifest der Quarantäne kann nicht geschrieben werden: {}", fehlertext(&e)));
+        }
+    }
+    // 4. Bewegen
+    if a.gleiches_laufwerk && !a.quelle_behalten {
         drop(platzhalter);
         // ersetzt nur den eigenen, leeren Platzhalter
         if let Err(e) = fs::rename(&a.quelle, &ziel) {
@@ -403,6 +463,9 @@ fn einzeln(db: &Datenbank, id: i64, a: &GeplanteAktion) -> Result<PathBuf, Strin
             return Err(format!("Kopieren fehlgeschlagen: {}", fehlertext(&e)));
         }
         db.aktion_zustand(id, "kopiert", None, None).map_err(|e| e.to_string())?;
+        if a.quelle_behalten {
+            return Ok(ziel);
+        }
         if let Err(e) = fs::remove_file(&a.quelle) {
             return Err(format!("Kopie ist fertig, Original konnte nicht entfernt werden: {}", fehlertext(&e)));
         }
@@ -438,7 +501,13 @@ pub fn ausfuehren(
         ids.push(db.aktion_anlegen(
             lauf,
             nr as i64 + 1,
-            if a.gleiches_laufwerk { "umbenennen" } else { "kopieren" },
+            if a.quelle_behalten {
+                "kopieren_behalten"
+            } else if a.gleiches_laufwerk {
+                "umbenennen"
+            } else {
+                "kopieren"
+            },
             &plattform::pfad_zu_bytes(&a.quelle),
             &plattform::pfad_zu_bytes(&a.ziel),
             a.datei_id,
@@ -471,11 +540,13 @@ pub fn ausfuehren(
                 aktuell: Some(a.quelle.clone()),
             });
         }
-        match einzeln(&db, *id, a) {
+        match einzeln(&db, *id, a, plan.art) {
             Ok(ziel) => {
-                abschliessen(&db, *id, a.datei_id, &ziel, a.gleiches_laufwerk)?;
-                if plan.art == LaufArt::Quarantaene {
-                    manifest_schreiben(&ziel, &a.quelle, a.groesse, a.hash.as_deref());
+                let datei_id = if a.quelle_behalten { None } else { a.datei_id };
+                abschliessen(&db, *id, datei_id, &ziel, a.gleiches_laufwerk && !a.quelle_behalten)?;
+                if plan.art == LaufArt::Rueckgaengig {
+                    // im Journal der Quarantäne vermerken (falls die Datei von dort kam)
+                    let _ = quarantaene::ereignis_eintragen(&a.quelle, "zurueckgeholt");
                 }
                 bericht.erfolgreich += 1;
                 bericht.bytes += a.groesse;
@@ -493,12 +564,30 @@ pub fn ausfuehren(
         ordner.sort();
         ordner.dedup();
         for o in ordner {
-            ordner_aufraeumen(o);
+            if o.join(quarantaene::MANIFEST).exists() {
+                quarantaene::aufraeumen(o);
+            } else {
+                // Sortier-Ziel <Ziel>/<Kategorie>/<JJJJ>/<MM>: leer gewordene
+                // Ordner bis höchstens 4 Ebenen nach oben entfernen.
+                let mut d = Some(o);
+                for _ in 0..4 {
+                    match d {
+                        Some(x) if fs::remove_dir(x).is_ok() => d = x.parent(),
+                        _ => break,
+                    }
+                }
+            }
         }
         if let (Some(b), true, false) = (plan.bezug, bericht.fehler.is_empty(), abgebrochen) {
             db.lauf_status(b, "rueckgaengig_gemacht")?;
         }
     }
+    if plan.art == LaufArt::Sortieren && !abgebrochen {
+        for q in &plan.aufraeumen {
+            bericht.ordner_entfernt += leere_ordner_entfernen(q, &plan.zielordner);
+        }
+    }
+    bericht.zielordner = plan.zielordner.clone();
     let status = if abgebrochen {
         "abgebrochen"
     } else if bericht.fehler.is_empty() {
@@ -522,20 +611,46 @@ pub fn ausfuehren(
     Ok(bericht)
 }
 
-/// Quarantäne-Ordner entfernen, wenn nur noch das Manifest darin liegt;
-/// danach auch den leeren "_Quarantaene"-Ordner.
-fn ordner_aufraeumen(o: &Path) {
-    let Ok(inhalt) = fs::read_dir(o) else { return };
-    let namen: Vec<_> = inhalt.flatten().map(|e| e.file_name()).collect();
-    if namen.iter().all(|n| n == MANIFEST) {
-        let _ = fs::remove_file(o.join(MANIFEST));
-        let _ = fs::remove_dir(o);
-        if let Some(p) = o.parent() {
-            if p.file_name().is_some_and(|n| n == QUARANTAENE) {
-                let _ = fs::remove_dir(p); // nur wenn leer
-            }
+/// Systemdateien, die einen Ordner nicht "belegen" [F19].
+const SYSTEMDATEIEN: [&str; 3] = ["thumbs.db", "desktop.ini", ".ds_store"];
+
+/// Leere Ordner unterhalb von `wurzel` entfernen (die Wurzel selbst bleibt).
+/// Als leer gilt ein Ordner, der höchstens Systemdateien wie Thumbs.db
+/// enthält. Ordner mit Verknüpfungen/Links bleiben stehen [F19].
+pub fn leere_ordner_entfernen(wurzel: &Path, ausnahmen: &[PathBuf]) -> u64 {
+    let mut n = 0;
+    let ordner: Vec<PathBuf> = walkdir::WalkDir::new(wurzel)
+        .follow_links(false)
+        .contents_first(true)
+        .min_depth(1)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_dir())
+        .map(|e| e.into_path())
+        .collect();
+    for o in ordner {
+        if ausnahmen.iter().any(|a| plattform::liegt_in(&o, a) || plattform::liegt_in(a, &o))
+            || o.components().any(|c| c.as_os_str() == QUARANTAENE)
+        {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&o) else { continue };
+        let eintraege: Vec<_> = rd.flatten().collect();
+        let nur_system = eintraege.iter().all(|e| {
+            e.file_type().map(|t| t.is_file()).unwrap_or(false)
+                && SYSTEMDATEIEN.contains(&e.file_name().to_string_lossy().to_lowercase().as_str())
+        });
+        if !nur_system {
+            continue;
+        }
+        for e in &eintraege {
+            let _ = fs::remove_file(e.path());
+        }
+        if fs::remove_dir(&o).is_ok() {
+            n += 1;
         }
     }
+    n
 }
 
 // ------------------------------------------------ Wiederherstellung [S8] --
@@ -556,6 +671,7 @@ pub fn nach_absturz_aufraeumen(datenbank: &Path) -> Result<Vec<String>, Fehlschl
         let q_da = fs::symlink_metadata(&quelle).is_ok();
         let z_meta = fs::symlink_metadata(&ziel).ok();
         let gleich = a.art == "umbenennen";
+        let behalten = a.art == "kopieren_behalten";
         match a.zustand.as_str() {
             "reserviert" if q_da => {
                 // Bewegung nicht erfolgt (oder Kopie unvollständig): eigenen
@@ -571,6 +687,10 @@ pub fn nach_absturz_aufraeumen(datenbank: &Path) -> Result<Vec<String>, Fehlschl
             "reserviert" if gleich && z_meta.as_ref().is_some_and(|m| m.len() == a.groesse) => {
                 abschliessen(&db, a.id, a.datei_id, &ziel, true)?;
                 meldungen.push(format!("Abgeschlossen: {} -> {}", quelle.display(), ziel.display()));
+            }
+            "kopiert" if behalten => {
+                abschliessen(&db, a.id, None, &ziel, false)?;
+                meldungen.push(format!("Abgeschlossen (Kopie war bereits geprüft): {}", ziel.display()));
             }
             "kopiert" => {
                 if q_da {
@@ -611,7 +731,16 @@ pub fn rueckgaengig_planen(datenbank: &Path, lauf: i64) -> Result<Plan, Fehlschl
     let mut liste: Vec<AktionEintrag> =
         db.aktionen_von(lauf)?.into_iter().filter(|a| a.zustand == "abgeschlossen").collect();
     liste.reverse();
-    for a in liste {
+    let kopien = liste.iter().filter(|a| a.art == "kopieren_behalten").count();
+    if kopien > 0 {
+        hinweise.push(Fehler {
+            pfad: PathBuf::new(),
+            meldung: format!(
+                "{kopien} Dateien wurden nur kopiert (Originale sind unverändert). Kopien werden nicht automatisch entfernt – bei Bedarf per Duplikatsuche in die Quarantäne."
+            ),
+        });
+    }
+    for a in liste.into_iter().filter(|a| a.art != "kopieren_behalten") {
         let jetzt = plattform::bytes_zu_pfad(&a.ziel);
         let ursprung = plattform::bytes_zu_pfad(&a.quelle);
         match fs::symlink_metadata(&jetzt) {
@@ -645,93 +774,39 @@ pub fn rueckgaengig_planen(datenbank: &Path, lauf: i64) -> Result<Plan, Fehlschl
             mtime_ns: zeit_ns(mtime),
             hash: a.hash,
             gleiches_laufwerk: gleich,
+            quelle_behalten: false,
         });
     }
-    Ok(Plan { art: LaufArt::Rueckgaengig, aktionen, hinweise, zielordner: Vec::new(), bezug: Some(lauf) })
+    Ok(Plan {
+        art: LaufArt::Rueckgaengig,
+        aktionen,
+        hinweise,
+        warnungen: Vec::new(),
+        zielordner: Vec::new(),
+        bezug: Some(lauf),
+        aufraeumen: Vec::new(),
+    })
 }
 
-// ------------------------------------------------- Quarantäne verwalten --
+// --------------------------------------------------------------- Verlauf --
 
-/// Ein Quarantäne-Lauf mit seinen Ordnern.
-#[derive(Debug, Clone)]
-pub struct QuarantaeneLauf {
-    pub lauf: LaufEintrag,
-    pub ordner: Vec<PathBuf>,
-    /// Zeitpunkt des Laufs (Ortszeit)
-    pub zeitpunkt: String,
-}
-
-/// Alle Quarantäne-Läufe, deren Dateien noch in der Quarantäne liegen.
-pub fn quarantaene_laeufe(datenbank: &Path) -> Result<Vec<QuarantaeneLauf>, Fehlschlag> {
+/// Sortier-Läufe, die (noch) rückgängig gemacht werden können [S4].
+pub fn verlauf(datenbank: &Path) -> Result<Vec<(LaufEintrag, String)>, Fehlschlag> {
     if !datenbank.exists() {
         return Ok(Vec::new());
     }
     let db = Datenbank::oeffnen(datenbank)?;
-    let mut v = Vec::new();
-    for l in db.laeufe()? {
-        if l.art != "quarantaene" || l.anzahl == 0 || matches!(l.status.as_str(), "rueckgaengig_gemacht" | "geleert") {
-            continue;
-        }
-        let mut ordner: Vec<PathBuf> = db
-            .aktionen_von(l.id)?
-            .iter()
-            .filter(|a| a.zustand == "abgeschlossen")
-            .filter_map(|a| plattform::bytes_zu_pfad(&a.ziel).parent().map(Path::to_path_buf))
-            .collect();
-        ordner.sort();
-        ordner.dedup();
-        let zeitpunkt = chrono::DateTime::from_timestamp(l.start, 0)
-            .map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string())
-            .unwrap_or_default();
-        v.push(QuarantaeneLauf { lauf: l, ordner, zeitpunkt });
-    }
-    Ok(v)
-}
-
-/// "Quarantäne leeren" [S7]: Dateien eines Quarantäne-Laufs ENDGÜLTIG
-/// löschen. Nur nach ausdrücklicher Bestätigung in der Oberfläche aufrufen.
-/// Gelöscht wird nur, was im Journal steht UND in einem Quarantäne-Ordner liegt.
-pub fn quarantaene_leeren(datenbank: &Path, lauf: i64) -> Result<LaufBericht, Fehlschlag> {
-    let start = Instant::now();
-    let db = Datenbank::oeffnen(datenbank)?;
-    let mut bericht = LaufBericht { lauf_id: lauf, ..Default::default() };
-    let mut ordner = Vec::new();
-    for a in db.aktionen_von(lauf)?.into_iter().filter(|a| a.zustand == "abgeschlossen") {
-        let p = plattform::bytes_zu_pfad(&a.ziel);
-        let in_quarantaene = p.components().any(|c| c.as_os_str() == QUARANTAENE);
-        if !in_quarantaene {
-            bericht
-                .fehler
-                .push(Fehler {
-                    pfad: p, meldung: "Liegt nicht in einem Quarantäne-Ordner – nicht gelöscht".into()
-                });
-            continue;
-        }
-        match fs::symlink_metadata(&p) {
-            Ok(m) if m.is_file() => match fs::remove_file(&p) {
-                Ok(()) => {
-                    bericht.erfolgreich += 1;
-                    bericht.bytes += m.len();
-                }
-                Err(e) => bericht.fehler.push(Fehler { pfad: p.clone(), meldung: fehlertext(&e) }),
-            },
-            Ok(_) => bericht
-                .fehler
-                .push(Fehler { pfad: p.clone(), meldung: "Keine normale Datei – nicht gelöscht".into() }),
-            Err(_) => {} // bereits weg (z. B. von Hand gelöscht)
-        }
-        if let Some(o) = p.parent() {
-            ordner.push(o.to_path_buf());
-        }
-    }
-    ordner.sort();
-    ordner.dedup();
-    for o in &ordner {
-        ordner_aufraeumen(o);
-    }
-    db.lauf_status(lauf, if bericht.fehler.is_empty() { "geleert" } else { "mit_fehlern" })?;
-    bericht.dauer = start.elapsed();
-    Ok(bericht)
+    Ok(db
+        .laeufe()?
+        .into_iter()
+        .filter(|l| l.art == "sortieren" && l.anzahl > 0 && l.status != "rueckgaengig_gemacht")
+        .map(|l| {
+            let t = chrono::DateTime::from_timestamp(l.start, 0)
+                .map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string())
+                .unwrap_or_default();
+            (l, t)
+        })
+        .collect())
 }
 
 /// Zeitpunkt aus der Datenbank (für Anzeigen).
@@ -760,7 +835,12 @@ mod tests {
     }
 
     #[test]
-    fn json_escapes() {
-        assert_eq!(json_text("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    fn kopien_erkennen() {
+        for k in ["Kopie von IMG_1.jpg", "IMG_1 - Kopie.jpg", "Copy of a.pdf", "Foto (2).jpg", "Foto(1).png"] {
+            assert!(sieht_nach_kopie_aus(Path::new(k)), "{k}");
+        }
+        for k in ["IMG_1.jpg", "Bericht (Entwurf).docx", "Kopierer-Anleitung.pdf"] {
+            assert!(!sieht_nach_kopie_aus(Path::new(k)), "{k}");
+        }
     }
 }

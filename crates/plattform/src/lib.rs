@@ -10,6 +10,138 @@ use std::path::{Path, PathBuf};
 pub mod laufwerk;
 pub use laufwerk::{geraet, laufwerk_von, LaufwerkInfo};
 
+/// Ordner, in dem die Programmdatei liegt (für den Datenbank-Modus
+/// "im Programmordner").
+pub fn programmordner() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = dunce::canonicalize(&exe).unwrap_or(exe);
+    exe.parent().map(Path::to_path_buf)
+}
+
+/// Freier Speicherplatz (für den Nutzer verfügbar) auf dem Laufwerk von `pfad` [S5].
+/// `pfad` darf noch nicht existieren – dann zählt der nächste vorhandene Ordner.
+pub fn freier_platz(pfad: &Path) -> std::io::Result<u64> {
+    let mut p = pfad;
+    while !p.exists() {
+        p = p.parent().ok_or_else(|| std::io::Error::other("kein vorhandener Ordner"))?;
+    }
+    #[cfg(unix)]
+    {
+        let s = rustix::fs::statvfs(p).map_err(std::io::Error::from)?;
+        Ok(s.f_bavail.saturating_mul(s.f_frsize))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let w: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut frei: u64 = 0;
+        // SAFETY: gültiger, nullterminierter Pfad; Ausgabezeiger gültig oder null.
+        let ok = unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                w.as_ptr(),
+                &mut frei,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(frei)
+    }
+}
+
+/// Liegt `pfad` in einem Cloud-synchronisierten Ordner? [N18a]
+/// Erkennung über bekannte Speicherorte – bei frei gewählten Pfaden kann
+/// die Warnung ausbleiben (bekannte Einschränkung).
+pub fn cloud_ordner(pfad: &Path) -> Option<&'static str> {
+    for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Some(o) = std::env::var_os(var) {
+            if !o.is_empty() && liegt_in(pfad, Path::new(&o)) {
+                return Some("OneDrive");
+            }
+        }
+    }
+    for c in pfad.components() {
+        let n = c.as_os_str().to_string_lossy().to_lowercase();
+        if n.starts_with("onedrive") {
+            return Some("OneDrive");
+        }
+        if n == "dropbox" {
+            return Some("Dropbox");
+        }
+        if n == "google drive" || n == "googledrive" || n == "my drive" || n == "meine ablage" {
+            return Some("Google Drive");
+        }
+    }
+    None
+}
+
+/// Wurzeln aller angeschlossenen Laufwerke (zum Finden von Quarantäne-Ordnern).
+pub fn laufwerkswurzeln() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    #[cfg(windows)]
+    {
+        for b in b'C'..=b'Z' {
+            let p = PathBuf::from(format!("{}:\\", b as char));
+            if p.exists() {
+                v.push(p);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let user = std::env::var("USER").unwrap_or_default();
+        for basis in [format!("/media/{user}"), format!("/run/media/{user}"), "/mnt".to_string(), "/media".to_string()]
+        {
+            if let Ok(rd) = std::fs::read_dir(&basis) {
+                for e in rd.flatten() {
+                    if e.path().is_dir() {
+                        v.push(e.path());
+                    }
+                }
+            }
+        }
+        if let Some(h) = std::env::var_os("HOME") {
+            v.push(PathBuf::from(h));
+        }
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Müssen auf diesem Dateisystem die Windows-Namensregeln gelten? [N15b]
+/// Unter Windows immer; unter Linux bei NTFS/FAT/exFAT.
+pub fn windows_namensregeln(dateisystem: &str) -> bool {
+    if cfg!(windows) {
+        return true;
+    }
+    let fs = dateisystem.to_lowercase();
+    ["ntfs", "ntfs3", "fuseblk", "vfat", "exfat", "msdos", "fat32"].contains(&fs.as_str())
+}
+
+/// Prüft einen Dateinamen auf die Windows-Namensregeln [N15b].
+/// Liefert eine Begründung, wenn der Name dort nicht erlaubt ist.
+pub fn windows_name_fehler(name: &str) -> Option<String> {
+    if let Some(c) = name.chars().find(|c| r#"\/:*?"<>|"#.contains(*c) || (*c as u32) < 32) {
+        return Some(format!("Zeichen „{c}“ ist unter Windows nicht erlaubt"));
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Some("Name endet mit Punkt oder Leerzeichen".into());
+    }
+    let stamm = name.split('.').next().unwrap_or("").to_uppercase();
+    let reserviert = ["CON", "PRN", "AUX", "NUL"].contains(&stamm.as_str())
+        || ((stamm.starts_with("COM") || stamm.starts_with("LPT"))
+            && stamm.len() == 4
+            && stamm.as_bytes()[3].is_ascii_digit()
+            && stamm.as_bytes()[3] != b'0');
+    if reserviert {
+        return Some(format!("„{stamm}“ ist unter Windows ein reservierter Name"));
+    }
+    None
+}
+
 /// Liegen zwei Pfade auf demselben Laufwerk (Umbenennen statt Kopieren)?
 /// `b` darf noch nicht existieren – dann zählt der nächste vorhandene Ordner darüber.
 pub fn gleiches_laufwerk(a: &Path, b: &Path) -> std::io::Result<bool> {
@@ -212,6 +344,23 @@ mod tests {
     fn pfad_bytes_rueckwaerts() {
         let p = Path::new("Übersicht März/Datei ½.txt");
         assert_eq!(bytes_zu_pfad(&pfad_zu_bytes(p)), p);
+    }
+
+    #[test]
+    fn windows_namen() {
+        assert!(windows_name_fehler("Urlaub: Teil 1.jpg").is_some());
+        assert!(windows_name_fehler("CON.txt").is_some());
+        assert!(windows_name_fehler("com1").is_some());
+        assert!(windows_name_fehler("Übersicht März.txt").is_none());
+        assert!(windows_name_fehler("COM10.txt").is_none());
+        assert!(windows_name_fehler("console.txt").is_none());
+    }
+
+    #[test]
+    fn platz_und_cloud() {
+        assert!(freier_platz(&std::env::temp_dir().join("gibt/es/nicht")).unwrap() > 0);
+        assert_eq!(cloud_ordner(Path::new("/home/x/Dropbox/Fotos")), Some("Dropbox"));
+        assert_eq!(cloud_ordner(Path::new("/home/x/Fotos")), None);
     }
 
     #[test]

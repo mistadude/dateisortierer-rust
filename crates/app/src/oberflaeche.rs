@@ -1,9 +1,8 @@
-//! Grafische Oberfläche (egui), Stand M3:
-//! Ordner wählen -> Durchsuchen (Fortschritt/Abbruch/Fortsetzen) -> Duplikate
-//! mit Auswahl, welches Exemplar bleibt -> Vorschau (Trockenlauf) -> nach
-//! Bestätigung in die Quarantäne verschieben -> Rückgängig / Quarantäne leeren.
-//!
-//! Dateien werden NUR nach ausdrücklicher Bestätigung bewegt (S1, S11).
+//! Grafische Oberfläche (egui), Stand M4:
+//! Ordner wählen -> Durchsuchen -> Duplikate (Auswahl, was bleibt) ->
+//! Quarantäne -> Sortieren nach Typ und Datum. Jede Änderung erst nach
+//! Vorschau (Trockenlauf) und Bestätigung (S1, S11). Dazu: Quarantäne
+//! verwalten, Verlauf mit Rückgängig, Einstellungen.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,8 +10,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 
+use datenbank::LaufEintrag;
 use eframe::egui::{self, Color32, RichText};
-use kern::aktionen::{self, Auswahl, LaufArt, LaufBericht, Plan, QuarantaeneLauf};
+use kern::aktionen::{self, Auswahl, LaufArt, LaufBericht, Plan, QuarantaeneOrt};
+use kern::quarantaene::{self, QuarantaeneOrdner};
+use kern::sortieren::{self, Ziel};
+use kern::speicherort::{self, DbOrt};
 use kern::{format, Ergebnis, Fehler, Fehlschlag, Fortschritt, ScanOptionen};
 
 const ORANGE: Color32 = Color32::from_rgb(170, 90, 0);
@@ -23,6 +26,7 @@ const GRUEN: Color32 = Color32::from_rgb(0, 110, 0);
 enum Nachricht {
     Fortschritt(Fortschritt),
     SucheFertig(Box<Ergebnis>),
+    PlanFertig(Box<Plan>),
     AusfuehrungFertig(Box<LaufBericht>),
     Fehlschlag(Fehlschlag),
 }
@@ -34,14 +38,26 @@ struct Vorgang {
     letzter: Option<Fortschritt>,
 }
 
+/// Wohin "Zurück" aus der Vorschau führt.
+enum Zurueck {
+    Ergebnis(Box<Ansicht>),
+    Sortieren,
+    Quarantaene,
+    Verlauf,
+}
+
 enum Zustand {
     Bereit,
     Sucht(Vorgang),
     Ergebnis(Box<Ansicht>),
-    Vorschau { plan: Box<Plan>, zurueck: Option<Box<Ansicht>>, bestaetigen: bool },
+    Sortieren,
+    Planen(Vorgang),
+    Vorschau { plan: Box<Plan>, zurueck: Zurueck, bestaetigen: bool },
     Fuehrt(Vorgang, LaufArt),
     Bericht { bericht: Box<LaufBericht>, art: LaufArt },
-    Quarantaene { liste: Vec<QuarantaeneLauf>, loeschen: Option<usize> },
+    Quarantaene { liste: Vec<QuarantaeneOrdner>, loeschen: Option<usize> },
+    Verlauf { liste: Vec<(LaufEintrag, String)> },
+    Einstellungen { umzug: Option<DbOrt> },
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -121,11 +137,44 @@ enum Aktion {
     NeueSuche,
     Startseite,
     QuarantaeneZeigen,
+    QuarantaeneOrtHinzufuegen,
     Planen,
-    ZurueckZumErgebnis,
+    Zurueck,
     Ausfuehren,
+    /// Sortier-Lauf zurückdrehen (Journal in der Datenbank)
     Rueckgaengig(i64),
+    /// Quarantäne-Ordner zurückholen (Journal auf der Platte)
+    Zurueckholen(Vec<PathBuf>),
     Leeren(usize),
+    SortierenZeigen,
+    SortierPlanStarten,
+    VerlaufZeigen,
+    EinstellungenZeigen,
+    DbUmziehen(DbOrt, bool),
+}
+
+/// Einstellungen, die in der Datenbank gespeichert werden.
+struct Einstellungen {
+    quarantaene_ort: QuarantaeneOrt,
+    sortier_ziel: Ziel,
+    sort_kopieren: bool,
+    sort_aufnahmedatum: bool,
+    sort_leere_ordner: bool,
+    /// Orte, an denen schon einmal Quarantäne-Ordner angelegt wurden.
+    quarantaene_orte: Vec<PathBuf>,
+}
+
+impl Default for Einstellungen {
+    fn default() -> Self {
+        Einstellungen {
+            quarantaene_ort: QuarantaeneOrt::Quellordner,
+            sortier_ziel: Ziel::JeQuelle(sortieren::STANDARD_ZIELNAME.into()),
+            sort_kopieren: false,
+            sort_aufnahmedatum: true,
+            sort_leere_ordner: false,
+            quarantaene_orte: Vec::new(),
+        }
+    }
 }
 
 pub struct App {
@@ -136,14 +185,12 @@ pub struct App {
     zustand: Zustand,
     meldung: Option<(String, bool)>, // (Text, ist_fehler)
     datenbank: Option<PathBuf>,
+    db_ort: DbOrt,
+    einst: Einstellungen,
     /// Letzter Durchlauf wurde nicht beendet -> "Fortsetzen" anbieten [F4].
     unterbrochen: Option<(String, Vec<PathBuf>)>,
     /// Meldungen der Aufräumarbeiten nach einem Absturz [S8].
     absturz_meldungen: Vec<String>,
-}
-
-fn datenbank_pfad() -> Option<PathBuf> {
-    plattform::datenordner().map(|d| d.join("dateisortierer.db"))
 }
 
 fn fehlschlag_text(f: &Fehlschlag) -> String {
@@ -156,6 +203,10 @@ fn fehlschlag_text(f: &Fehlschlag) -> String {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::light());
+        let (db_ort, datenbank) = match speicherort::aktuell() {
+            Some((o, p)) => (o, Some(p)),
+            None => (DbOrt::System, None),
+        };
         let mut app = App {
             quellen: Vec::new(),
             eingabe: String::new(),
@@ -163,7 +214,9 @@ impl App {
             tiefenpruefung: false,
             zustand: Zustand::Bereit,
             meldung: None,
-            datenbank: datenbank_pfad(),
+            datenbank,
+            db_ort,
+            einst: Einstellungen::default(),
             unterbrochen: None,
             absturz_meldungen: Vec::new(),
         };
@@ -174,8 +227,59 @@ impl App {
                 Err(f) => app.meldung = Some((fehlschlag_text(&f), true)),
             }
         }
+        app.einstellungen_laden();
         app.letzten_durchlauf_laden();
         app
+    }
+
+    fn db(&self) -> Option<datenbank::Datenbank> {
+        datenbank::Datenbank::oeffnen(self.datenbank.as_ref()?).ok()
+    }
+
+    fn einstellungen_laden(&mut self) {
+        let Some(db) = self.db() else { return };
+        let lies = |k: &str| db.einstellung(k).ok().flatten();
+        let mut e = Einstellungen::default();
+        if let Some(p) = lies("quarantaene_ort").filter(|p| !p.is_empty()) {
+            e.quarantaene_ort = QuarantaeneOrt::Eigener(PathBuf::from(p));
+        }
+        if let Some(p) = lies("sortier_ziel").filter(|p| !p.is_empty()) {
+            e.sortier_ziel = Ziel::Gemeinsam(PathBuf::from(p));
+        }
+        e.sort_kopieren = lies("sort_kopieren").as_deref() == Some("1");
+        e.sort_aufnahmedatum = lies("sort_aufnahmedatum").as_deref() != Some("0");
+        e.sort_leere_ordner = lies("sort_leere_ordner").as_deref() == Some("1");
+        e.quarantaene_orte =
+            lies("quarantaene_orte").map(|t| t.lines().map(PathBuf::from).collect()).unwrap_or_default();
+        self.einst = e;
+    }
+
+    fn einstellungen_speichern(&mut self) {
+        let Some(db) = self.db() else { return };
+        let e = &self.einst;
+        let pfad = |o: Option<&PathBuf>| o.map(|p| p.display().to_string()).unwrap_or_default();
+        let q = match &e.quarantaene_ort {
+            QuarantaeneOrt::Eigener(p) => pfad(Some(p)),
+            QuarantaeneOrt::Quellordner => String::new(),
+        };
+        let z = match &e.sortier_ziel {
+            Ziel::Gemeinsam(p) => pfad(Some(p)),
+            Ziel::JeQuelle(_) => String::new(),
+        };
+        let orte: Vec<String> = e.quarantaene_orte.iter().map(|p| p.display().to_string()).collect();
+        let b = |x: bool| if x { "1" } else { "0" };
+        for (k, v) in [
+            ("quarantaene_ort", q.as_str()),
+            ("sortier_ziel", z.as_str()),
+            ("sort_kopieren", b(e.sort_kopieren)),
+            ("sort_aufnahmedatum", b(e.sort_aufnahmedatum)),
+            ("sort_leere_ordner", b(e.sort_leere_ordner)),
+            ("quarantaene_orte", &orte.join("\n")),
+        ] {
+            if let Err(err) = db.einstellung_setzen(k, Some(v)) {
+                self.meldung = Some((format!("Einstellungen konnten nicht gespeichert werden: {err}"), true));
+            }
+        }
     }
 
     /// Quellen des letzten Durchlaufs vorbelegen; unterbrochenen erkennen.
@@ -252,9 +356,39 @@ impl App {
         self.zustand = Zustand::Sucht(v);
     }
 
+    fn sortier_plan_starten(&mut self, ctx: &egui::Context) {
+        let Some(db) = self.datenbank.clone() else { return };
+        let opt = sortieren::SortOptionen {
+            quellen: self.quellen.clone(),
+            ziel: self.einst.sortier_ziel.clone(),
+            kopieren: self.einst.sort_kopieren,
+            aufnahmedatum: self.einst.sort_aufnahmedatum,
+            leere_ordner_entfernen: self.einst.sort_leere_ordner,
+            datenbank: db,
+        };
+        self.einstellungen_speichern();
+        self.meldung = None;
+        let v = Self::hintergrund(ctx, move |abbruch, melde| match sortieren::planen(&opt, abbruch, melde) {
+            Ok(p) => Nachricht::PlanFertig(Box::new(p)),
+            Err(f) => Nachricht::Fehlschlag(f),
+        });
+        self.zustand = Zustand::Planen(v);
+    }
+
     fn ausfuehrung_starten(&mut self, ctx: &egui::Context, plan: Plan) {
         let Some(db) = self.datenbank.clone() else { return };
         let art = plan.art;
+        // Orte neuer Quarantäne-Ordner merken (für "Quarantäne verwalten")
+        if art == LaufArt::Quarantaene {
+            for z in &plan.zielordner {
+                if let Some(basis) = z.parent().and_then(|p| p.parent()) {
+                    if !self.einst.quarantaene_orte.iter().any(|o| o == basis) {
+                        self.einst.quarantaene_orte.push(basis.to_path_buf());
+                    }
+                }
+            }
+            self.einstellungen_speichern();
+        }
         let v = Self::hintergrund(ctx, move |abbruch, melde| match aktionen::ausfuehren(&plan, &db, abbruch, melde) {
             Ok(b) => Nachricht::AusfuehrungFertig(Box::new(b)),
             Err(f) => Nachricht::Fehlschlag(f),
@@ -265,7 +399,7 @@ impl App {
 
     fn nachrichten_abholen(&mut self) {
         let (vorgang, art) = match &mut self.zustand {
-            Zustand::Sucht(v) => (v, None),
+            Zustand::Sucht(v) | Zustand::Planen(v) => (v, None),
             Zustand::Fuehrt(v, a) => (v, Some(*a)),
             _ => return,
         };
@@ -274,12 +408,15 @@ impl App {
             match n {
                 Nachricht::Fortschritt(f) => vorgang.letzter = Some(f),
                 Nachricht::SucheFertig(e) => neu = Some(Zustand::Ergebnis(Box::new(Ansicht::new(*e)))),
+                Nachricht::PlanFertig(p) => {
+                    neu = Some(Zustand::Vorschau { plan: p, zurueck: Zurueck::Sortieren, bestaetigen: false })
+                }
                 Nachricht::AusfuehrungFertig(b) => {
                     neu = Some(Zustand::Bericht { bericht: b, art: art.unwrap_or(LaufArt::Quarantaene) })
                 }
                 Nachricht::Fehlschlag(Fehlschlag::Abgebrochen) => {
                     self.meldung = Some((
-                        "Durchsuchen abgebrochen. Es wurde nichts verändert. Bisherige Ergebnisse sind gespeichert – \"Fortsetzen\" macht dort weiter.".into(),
+                        "Abgebrochen. Es wurde nichts verändert. Bisherige Suchergebnisse sind gespeichert – \"Fortsetzen\" macht dort weiter.".into(),
                         false,
                     ));
                     neu = Some(Zustand::Bereit);
@@ -305,17 +442,16 @@ impl App {
         }
     }
 
+    /// Quarantäne-Ordner suchen: in den gewählten Ordnern, am eingestellten
+    /// Ort, an bekannten Orten und auf allen angeschlossenen Laufwerken.
     fn quarantaene_laden(&mut self) {
-        let liste = match &self.datenbank {
-            Some(db) => match aktionen::quarantaene_laeufe(db) {
-                Ok(l) => l,
-                Err(f) => {
-                    self.meldung = Some((fehlschlag_text(&f), true));
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
-        };
+        let mut orte: Vec<PathBuf> = self.quellen.clone();
+        if let QuarantaeneOrt::Eigener(p) = &self.einst.quarantaene_ort {
+            orte.push(p.clone());
+        }
+        orte.extend(self.einst.quarantaene_orte.iter().cloned());
+        orte.extend(plattform::laufwerkswurzeln());
+        let liste = quarantaene::finden(&orte);
         self.zustand = Zustand::Quarantaene { liste, loeschen: None };
     }
 
@@ -334,20 +470,31 @@ impl App {
                 self.letzten_durchlauf_laden();
             }
             Aktion::QuarantaeneZeigen => self.quarantaene_laden(),
+            Aktion::QuarantaeneOrtHinzufuegen => {
+                if let Some(p) = rfd::FileDialog::new().set_title("Ordner mit Quarantäne wählen").pick_folder() {
+                    if !self.einst.quarantaene_orte.contains(&p) {
+                        self.einst.quarantaene_orte.push(p);
+                        self.einstellungen_speichern();
+                    }
+                }
+                self.quarantaene_laden();
+            }
             Aktion::Planen => {
                 if let Zustand::Ergebnis(a) = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
                     let (auswahl, _, _) = a.auswahl();
-                    let plan = aktionen::quarantaene_planen(&a.ergebnis, &auswahl, None);
-                    self.zustand = Zustand::Vorschau { plan: Box::new(plan), zurueck: Some(a), bestaetigen: false };
+                    let plan = aktionen::quarantaene_planen(&a.ergebnis, &auswahl, &self.einst.quarantaene_ort);
+                    self.zustand =
+                        Zustand::Vorschau { plan: Box::new(plan), zurueck: Zurueck::Ergebnis(a), bestaetigen: false };
                 }
             }
-            Aktion::ZurueckZumErgebnis => {
-                if let Zustand::Vorschau { zurueck: Some(a), .. } =
-                    std::mem::replace(&mut self.zustand, Zustand::Bereit)
-                {
-                    self.zustand = Zustand::Ergebnis(a);
-                } else {
-                    self.quarantaene_laden();
+            Aktion::Zurueck => {
+                if let Zustand::Vorschau { zurueck, .. } = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
+                    match zurueck {
+                        Zurueck::Ergebnis(a) => self.zustand = Zustand::Ergebnis(a),
+                        Zurueck::Sortieren => self.zustand = Zustand::Sortieren,
+                        Zurueck::Quarantaene => self.quarantaene_laden(),
+                        Zurueck::Verlauf => self.aktion_ausfuehren(Aktion::VerlaufZeigen, ctx),
+                    }
                 }
             }
             Aktion::Ausfuehren => {
@@ -359,34 +506,83 @@ impl App {
                 if let Some(db) = &self.datenbank {
                     match aktionen::rueckgaengig_planen(db, lauf) {
                         Ok(plan) => {
-                            self.zustand = Zustand::Vorschau { plan: Box::new(plan), zurueck: None, bestaetigen: false }
+                            self.zustand = Zustand::Vorschau {
+                                plan: Box::new(plan),
+                                zurueck: Zurueck::Verlauf,
+                                bestaetigen: false,
+                            }
                         }
                         Err(f) => self.meldung = Some((fehlschlag_text(&f), true)),
                     }
                 }
             }
+            Aktion::Zurueckholen(ordner) => {
+                let mut plan: Option<Plan> = None;
+                for o in ordner {
+                    if let Ok(q) = quarantaene::lesen(&o) {
+                        let p = quarantaene::rueckholen_planen(&q);
+                        match &mut plan {
+                            None => plan = Some(p),
+                            Some(gesamt) => {
+                                gesamt.aktionen.extend(p.aktionen);
+                                gesamt.hinweise.extend(p.hinweise);
+                            }
+                        }
+                    }
+                }
+                match plan {
+                    Some(p) => {
+                        self.zustand =
+                            Zustand::Vorschau { plan: Box::new(p), zurueck: Zurueck::Quarantaene, bestaetigen: false }
+                    }
+                    None => self.meldung = Some(("Quarantäne-Ordner nicht gefunden.".into(), true)),
+                }
+            }
             Aktion::Leeren(i) => {
-                let lauf = match &self.zustand {
-                    Zustand::Quarantaene { liste, .. } => liste.get(i).map(|l| l.lauf.id),
+                let q = match &self.zustand {
+                    Zustand::Quarantaene { liste, .. } => liste.get(i).cloned(),
                     _ => None,
                 };
-                if let (Some(lauf), Some(db)) = (lauf, self.datenbank.clone()) {
-                    match aktionen::quarantaene_leeren(&db, lauf) {
-                        Ok(b) => {
-                            let mut t = format!(
-                                "Endgültig gelöscht: {} Dateien ({}).",
-                                format::zahl(b.erfolgreich),
-                                format::groesse(b.bytes)
-                            );
-                            if !b.fehler.is_empty() {
-                                t += &format!(" {} Dateien konnten nicht gelöscht werden.", b.fehler.len());
-                            }
-                            self.meldung = Some((t, !b.fehler.is_empty()));
-                        }
-                        Err(f) => self.meldung = Some((fehlschlag_text(&f), true)),
+                if let Some(q) = q {
+                    let b = quarantaene::leeren(&q);
+                    let mut t = format!(
+                        "Endgültig gelöscht: {} Dateien ({}).",
+                        format::zahl(b.erfolgreich),
+                        format::groesse(b.bytes)
+                    );
+                    if !b.fehler.is_empty() {
+                        t += &format!(" {} Dateien konnten nicht gelöscht werden.", b.fehler.len());
                     }
+                    self.meldung = Some((t, !b.fehler.is_empty()));
                     self.quarantaene_laden();
                 }
+            }
+            Aktion::SortierenZeigen => self.zustand = Zustand::Sortieren,
+            Aktion::SortierPlanStarten => self.sortier_plan_starten(ctx),
+            Aktion::VerlaufZeigen => {
+                let liste = match &self.datenbank {
+                    Some(db) => aktionen::verlauf(db).unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                self.zustand = Zustand::Verlauf { liste };
+            }
+            Aktion::EinstellungenZeigen => self.zustand = Zustand::Einstellungen { umzug: None },
+            Aktion::DbUmziehen(ort, mitnehmen) => {
+                let Some(von) = self.datenbank.clone() else { return };
+                match speicherort::umziehen(&von, ort, mitnehmen) {
+                    Ok(neu) => {
+                        self.meldung = Some((format!("Datenbank liegt jetzt hier: {}", neu.display()), false));
+                        self.datenbank = Some(neu);
+                        self.db_ort = ort;
+                        if mitnehmen {
+                            self.einstellungen_laden();
+                        } else {
+                            self.einstellungen_speichern();
+                        }
+                    }
+                    Err(t) => self.meldung = Some((t, true)),
+                }
+                self.zustand = Zustand::Einstellungen { umzug: None };
             }
         }
     }
@@ -427,6 +623,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("1. Ordner auswählen");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Einstellungen …").clicked() {
+                    aktion = Aktion::EinstellungenZeigen;
+                }
+                if ui.button("Verlauf …").clicked() {
+                    aktion = Aktion::VerlaufZeigen;
+                }
                 if ui.button("Quarantäne verwalten …").clicked() {
                     aktion = Aktion::QuarantaeneZeigen;
                 }
@@ -492,11 +694,24 @@ impl App {
         ui.heading("2. Durchsuchen");
         ui.label("System-, Programm- und Papierkorbordner werden automatisch übersprungen. Beim Suchen werden keine Dateien verändert.");
         ui.add_space(6.0);
-        let knopf = egui::Button::new(RichText::new("Duplikate suchen").size(16.0)).min_size(egui::vec2(200.0, 34.0));
-        if ui.add_enabled(!self.quellen.is_empty() && self.datenbank.is_some(), knopf).clicked() {
-            let tiefen = self.tiefenpruefung;
-            self.suche_starten(ctx, tiefen);
-        }
+        let bereit = !self.quellen.is_empty() && self.datenbank.is_some();
+        ui.horizontal(|ui| {
+            let knopf =
+                egui::Button::new(RichText::new("Duplikate suchen").size(16.0)).min_size(egui::vec2(200.0, 34.0));
+            if ui.add_enabled(bereit, knopf).clicked() {
+                let tiefen = self.tiefenpruefung;
+                self.suche_starten(ctx, tiefen);
+            }
+            let knopf =
+                egui::Button::new(RichText::new("Dateien sortieren …").size(16.0)).min_size(egui::vec2(200.0, 34.0));
+            if ui
+                .add_enabled(bereit, knopf)
+                .on_hover_text("Nach Typ und Datum sortieren, z. B. Sortiert\\Fotos\\2024\\03. Empfohlen: vorher Duplikate entfernen.")
+                .clicked()
+            {
+                aktion = Aktion::SortierenZeigen;
+            }
+        });
         aktion
     }
 
@@ -563,6 +778,9 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Startseite").clicked() {
                     aktion = Aktion::Startseite;
+                }
+                if ui.button("Weiter: Sortieren …").clicked() {
+                    aktion = Aktion::SortierenZeigen;
                 }
                 if ui.button("Bericht als HTML …").clicked() {
                     meldung = speichern(&a.ergebnis, "html");
@@ -769,14 +987,22 @@ impl App {
     fn ansicht_vorschau(
         plan: &Plan,
         bestaetigen: &mut bool,
-        hat_zurueck: bool,
+        zurueck: &Zurueck,
+        quarantaene_ort: &QuarantaeneOrt,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
     ) -> Aktion {
         let mut aktion = Aktion::Nichts;
-        let (titel, verb) = match plan.art {
-            LaufArt::Quarantaene => ("Vorschau: Duplikate in die Quarantäne verschieben", "Jetzt verschieben"),
-            LaufArt::Rueckgaengig => ("Vorschau: Dateien aus der Quarantäne zurückholen", "Jetzt zurückholen"),
+        let (titel, verb, bewegung) = match plan.art {
+            LaufArt::Quarantaene => (
+                "Vorschau: Duplikate in die Quarantäne verschieben",
+                "Jetzt verschieben",
+                "in die Quarantäne verschoben",
+            ),
+            LaufArt::Rueckgaengig => {
+                ("Vorschau: Dateien zurückholen", "Jetzt zurückholen", "an ihren Ursprungsort zurückgeholt")
+            }
+            LaufArt::Sortieren => ("Vorschau: Dateien sortieren", "Jetzt sortieren", "einsortiert"),
         };
         ui.heading(titel);
         ui.label(RichText::new("Trockenlauf – es wurde noch nichts verändert.").strong().color(GRUEN));
@@ -795,23 +1021,50 @@ impl App {
                 ORANGE
             }));
             ui.end_row();
+            if plan.art == LaufArt::Sortieren {
+                let mut je: std::collections::BTreeMap<&str, u64> = Default::default();
+                for a in &plan.aktionen {
+                    *je.entry(sortieren::kategorie(&a.quelle)).or_default() += 1;
+                }
+                ui.label("Kategorien:");
+                ui.label(je.iter().map(|(k, n)| format!("{k}: {}", format::zahl(*n))).collect::<Vec<_>>().join(" · "));
+                ui.end_row();
+            }
         });
         for o in &plan.zielordner {
-            ui.label(RichText::new(format!("Quarantäne-Ordner: {}", o.display())).small().color(Color32::GRAY));
+            let art = if plan.art == LaufArt::Sortieren { "Ziel" } else { "Quarantäne-Ordner" };
+            ui.label(RichText::new(format!("{art}: {}", o.display())).small().color(Color32::GRAY));
         }
         if plan.art == LaufArt::Quarantaene {
+            let ort = match quarantaene_ort {
+                QuarantaeneOrt::Quellordner => "im durchsuchten Ordner (Standard)".to_string(),
+                QuarantaeneOrt::Eigener(p) => format!("eigener Ordner {}", p.display()),
+            };
             ui.label(
-                RichText::new(
-                    "Die Dateien werden nur verschoben, nicht gelöscht. Sie lassen sich jederzeit zurückholen.",
-                )
+                RichText::new(format!(
+                    "Quarantäne-Ort: {ort} – änderbar unter Einstellungen. Die Dateien werden nur verschoben, nicht gelöscht, und lassen sich jederzeit zurückholen."
+                ))
                 .small()
                 .color(Color32::GRAY),
             );
         }
+        if !plan.warnungen.is_empty() {
+            egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 248, 225)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                for w in &plan.warnungen {
+                    ui.label(RichText::new(w).color(ORANGE));
+                }
+            });
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button(if hat_zurueck { "Zurück zur Auswahl" } else { "Zurück" }).clicked() {
-                aktion = Aktion::ZurueckZumErgebnis;
+            let zurueck_text = match zurueck {
+                Zurueck::Ergebnis(_) => "Zurück zur Auswahl",
+                Zurueck::Sortieren => "Zurück zu den Sortier-Einstellungen",
+                _ => "Zurück",
+            };
+            if ui.button(zurueck_text).clicked() {
+                aktion = Aktion::Zurueck;
             }
             let knopf = egui::Button::new(RichText::new(verb).strong());
             if ui.add_enabled(!plan.aktionen.is_empty(), knopf).clicked() {
@@ -833,7 +1086,7 @@ impl App {
             zeilenhoehe,
             plan.aktionen.len(),
             |ui, bereich| {
-                for a in &plan.aktionen[bereich.clone()] {
+                for a in &plan.aktionen[bereich] {
                     ui.horizontal(|ui| {
                         ui.label(a.quelle.display().to_string());
                         ui.label(RichText::new("nach").strong());
@@ -848,15 +1101,11 @@ impl App {
                 ui.set_width(420.0);
                 ui.heading("Bitte bestätigen");
                 ui.label(format!(
-                    "{} Dateien ({}) werden {}.",
+                    "{} Dateien ({}) werden {bewegung}.",
                     format::zahl(plan.aktionen.len() as u64),
                     format::groesse(plan.bytes()),
-                    match plan.art {
-                        LaufArt::Quarantaene => "in die Quarantäne verschoben",
-                        LaufArt::Rueckgaengig => "an ihren Ursprungsort zurückgeholt",
-                    }
                 ));
-                ui.label("Jeder Schritt wird protokolliert und kann rückgängig gemacht werden.");
+                ui.label("Jeder Schritt wird protokolliert. Vorhandene Dateien werden nie überschrieben.");
                 ui.add_space(8.0);
                 let mut r = None;
                 ui.horizontal(|ui| {
@@ -886,7 +1135,8 @@ impl App {
         let mut aktion = Aktion::Nichts;
         let titel = match art {
             LaufArt::Quarantaene => "In die Quarantäne verschoben",
-            LaufArt::Rueckgaengig => "Aus der Quarantäne zurückgeholt",
+            LaufArt::Rueckgaengig => "Zurückgeholt",
+            LaufArt::Sortieren => "Sortiert",
         };
         ui.heading(titel);
         ui.add_space(6.0);
@@ -910,14 +1160,29 @@ impl App {
                 ui.label(format::zahl(b.nicht_ausgefuehrt));
                 ui.end_row();
             }
+            if art == LaufArt::Sortieren {
+                ui.label("Entfernte leere Ordner:");
+                ui.label(format::zahl(b.ordner_entfernt));
+                ui.end_row();
+            }
             ui.label("Dauer:");
             ui.label(format::dauer(b.dauer));
             ui.end_row();
         });
+        for z in &b.zielordner {
+            ui.label(RichText::new(z.display().to_string()).small().color(Color32::GRAY));
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if art == LaufArt::Quarantaene && b.erfolgreich > 0 && ui.button("Rückgängig machen …").clicked() {
-                aktion = Aktion::Rueckgaengig(b.lauf_id);
+            if b.erfolgreich > 0 && art != LaufArt::Rueckgaengig && ui.button("Rückgängig machen …").clicked() {
+                aktion = match art {
+                    LaufArt::Quarantaene => Aktion::Zurueckholen(b.zielordner.clone()),
+                    _ => Aktion::Rueckgaengig(b.lauf_id),
+                };
+            }
+            if art == LaufArt::Quarantaene && ui.button(RichText::new("Weiter: Dateien sortieren …").strong()).clicked()
+            {
+                aktion = Aktion::SortierenZeigen;
             }
             if ui.button("Quarantäne verwalten …").clicked() {
                 aktion = Aktion::QuarantaeneZeigen;
@@ -935,7 +1200,7 @@ impl App {
     }
 
     fn ansicht_quarantaene(
-        liste: &[QuarantaeneLauf],
+        liste: &[QuarantaeneOrdner],
         loeschen: &mut Option<usize>,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
@@ -947,12 +1212,19 @@ impl App {
                 if ui.button("Startseite").clicked() {
                     aktion = Aktion::Startseite;
                 }
+                if ui
+                    .button("Weiteren Ordner durchsuchen …")
+                    .on_hover_text("z. B. eine externe Festplatte, auf der eine Quarantäne liegt")
+                    .clicked()
+                {
+                    aktion = Aktion::QuarantaeneOrtHinzufuegen;
+                }
             });
         });
-        ui.label("Hier liegen Dateien, die als Duplikate aussortiert wurden. Sie können zurückgeholt oder endgültig gelöscht werden.");
+        ui.label("Aussortierte Duplikate. Jede Quarantäne führt ein eigenes Protokoll auf der Festplatte – Zurückholen funktioniert deshalb auch an einem anderen Computer.");
         ui.separator();
         if liste.is_empty() {
-            ui.label(RichText::new("Die Quarantäne ist leer.").italics().color(Color32::GRAY));
+            ui.label(RichText::new("Keine Quarantäne gefunden (gesucht in den gewählten Ordnern, bekannten Orten und auf allen angeschlossenen Laufwerken).").italics().color(Color32::GRAY));
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (i, q) in liste.iter().enumerate() {
@@ -961,18 +1233,16 @@ impl App {
                     ui.label(
                         RichText::new(format!(
                             "{} – {} Dateien ({})",
-                            q.zeitpunkt,
-                            format::zahl(q.lauf.anzahl),
-                            format::groesse(q.lauf.bytes)
+                            if q.zeitpunkt.is_empty() { "unbekannter Zeitpunkt" } else { &q.zeitpunkt },
+                            format::zahl(q.dateien.len() as u64),
+                            format::groesse(q.bytes)
                         ))
                         .strong(),
                     );
-                    for o in &q.ordner {
-                        ui.label(RichText::new(o.display().to_string()).small().color(Color32::GRAY));
-                    }
+                    ui.label(RichText::new(q.pfad.display().to_string()).small().color(Color32::GRAY));
                     ui.horizontal(|ui| {
                         if ui.button("Zurückholen …").clicked() {
-                            aktion = Aktion::Rueckgaengig(q.lauf.id);
+                            aktion = Aktion::Zurueckholen(vec![q.pfad.clone()]);
                         }
                         if ui.button(RichText::new("Endgültig löschen …").color(ROT)).clicked() {
                             *loeschen = Some(i);
@@ -990,10 +1260,10 @@ impl App {
                 ui.set_width(440.0);
                 ui.heading(RichText::new("Endgültig löschen?").color(ROT));
                 ui.label(format!(
-                    "{} Dateien ({}) aus der Quarantäne vom {} werden ENDGÜLTIG gelöscht.",
-                    format::zahl(q.lauf.anzahl),
-                    format::groesse(q.lauf.bytes),
-                    q.zeitpunkt
+                    "{} Dateien ({}) in {} werden ENDGÜLTIG gelöscht.",
+                    format::zahl(q.dateien.len() as u64),
+                    format::groesse(q.bytes),
+                    q.pfad.display()
                 ));
                 ui.label("Das kann nicht rückgängig gemacht werden. Die behaltenen Exemplare bleiben unangetastet.");
                 ui.add_space(8.0);
@@ -1015,6 +1285,232 @@ impl App {
                 }
                 Some(false) => *loeschen = None,
                 None if antwort.should_close() => *loeschen = None,
+                None => {}
+            }
+        }
+        aktion
+    }
+
+    fn ansicht_sortieren(&mut self, ui: &mut egui::Ui) -> Aktion {
+        let mut aktion = Aktion::Nichts;
+        let mut geaendert = false;
+        ui.horizontal(|ui| {
+            ui.heading("Dateien sortieren");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Startseite").clicked() {
+                    aktion = Aktion::Startseite;
+                }
+            });
+        });
+        ui.label("Dateien werden nach Typ und Datum einsortiert: <Ziel>\\Fotos\\2024\\03\\, <Ziel>\\Dokumente\\2023\\11\\ usw.");
+        ui.label(RichText::new("Tipp: Vorher Duplikate suchen und in die Quarantäne verschieben – dann wird nichts doppelt einsortiert.").small().color(Color32::GRAY));
+        ui.add_space(8.0);
+        ui.label(RichText::new("Zu sortierende Ordner").strong());
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            if self.quellen.is_empty() {
+                ui.label(
+                    RichText::new("Kein Ordner gewählt – bitte auf der Startseite hinzufügen.").italics().color(ORANGE),
+                );
+            }
+            for q in &self.quellen {
+                ui.label(q.display().to_string());
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(RichText::new("Ziel").strong());
+        let mut je_quelle = matches!(self.einst.sortier_ziel, Ziel::JeQuelle(_));
+        if ui
+            .radio_value(
+                &mut je_quelle,
+                true,
+                format!(
+                    "Unterordner „{}“ im jeweiligen Ordner (gleiches Laufwerk, schnell)",
+                    sortieren::STANDARD_ZIELNAME
+                ),
+            )
+            .changed()
+        {
+            self.einst.sortier_ziel = Ziel::JeQuelle(sortieren::STANDARD_ZIELNAME.into());
+            geaendert = true;
+        }
+        ui.horizontal(|ui| {
+            let eigener =
+                if let Ziel::Gemeinsam(p) = &self.einst.sortier_ziel { p.display().to_string() } else { String::new() };
+            let text = if eigener.is_empty() {
+                "Eigener Zielordner …".to_string()
+            } else {
+                format!("Eigener Zielordner: {eigener}")
+            };
+            if ui.radio(!je_quelle, text).clicked() || (!je_quelle && ui.button("Ändern …").clicked()) {
+                if let Some(p) = rfd::FileDialog::new().set_title("Zielordner wählen").pick_folder() {
+                    self.einst.sortier_ziel = Ziel::Gemeinsam(p);
+                    geaendert = true;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(RichText::new("Optionen").strong());
+        geaendert |= ui
+            .checkbox(
+                &mut self.einst.sort_aufnahmedatum,
+                "Fotos nach Aufnahmedatum (aus den Bilddaten, auch HEIC/RAW); sonst Änderungsdatum",
+            )
+            .changed();
+        geaendert |= ui
+            .checkbox(
+                &mut self.einst.sort_kopieren,
+                "Kopieren statt Verschieben (Originale bleiben, braucht mehr Platz)",
+            )
+            .changed();
+        ui.add_enabled_ui(!self.einst.sort_kopieren, |ui| {
+            geaendert |= ui
+                .checkbox(
+                    &mut self.einst.sort_leere_ordner,
+                    "Danach leere Ordner entfernen (auch solche mit nur Thumbs.db/desktop.ini)",
+                )
+                .changed();
+        });
+        if geaendert {
+            self.einstellungen_speichern();
+        }
+        ui.add_space(12.0);
+        let knopf = egui::Button::new(RichText::new("Vorschau erstellen").size(16.0)).min_size(egui::vec2(200.0, 34.0));
+        if ui
+            .add_enabled(!self.quellen.is_empty(), knopf)
+            .on_hover_text("Zeigt zuerst genau, was wohin kommt. Verschoben wird erst nach Bestätigung.")
+            .clicked()
+        {
+            aktion = Aktion::SortierPlanStarten;
+        }
+        aktion
+    }
+
+    fn ansicht_verlauf(liste: &[(LaufEintrag, String)], ui: &mut egui::Ui) -> Aktion {
+        let mut aktion = Aktion::Nichts;
+        ui.horizontal(|ui| {
+            ui.heading("Verlauf: Sortierungen");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Startseite").clicked() {
+                    aktion = Aktion::Startseite;
+                }
+            });
+        });
+        ui.label(
+            "Frühere Sortierungen können hier rückgängig gemacht werden (Quarantäne: über „Quarantäne verwalten“).",
+        );
+        ui.separator();
+        if liste.is_empty() {
+            ui.label(RichText::new("Noch keine Sortierung.").italics().color(Color32::GRAY));
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (l, zeit) in liste {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{zeit} – {} Dateien ({})",
+                                format::zahl(l.anzahl),
+                                format::groesse(l.bytes)
+                            ))
+                            .strong(),
+                        );
+                        if l.fehler > 0 {
+                            ui.label(RichText::new(format!("{} Fehler", l.fehler)).color(ORANGE));
+                        }
+                        if ui.button("Rückgängig machen …").clicked() {
+                            aktion = Aktion::Rueckgaengig(l.id);
+                        }
+                    });
+                });
+            }
+        });
+        aktion
+    }
+
+    fn ansicht_einstellungen(&mut self, umzug: &mut Option<DbOrt>, ui: &mut egui::Ui, ctx: &egui::Context) -> Aktion {
+        let mut aktion = Aktion::Nichts;
+        ui.horizontal(|ui| {
+            ui.heading("Einstellungen");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Startseite").clicked() {
+                    aktion = Aktion::Startseite;
+                }
+            });
+        });
+        ui.separator();
+
+        ui.label(RichText::new("Speicherort der Datenbank").strong());
+        ui.label(RichText::new("Die Datenbank ist das Gedächtnis des Programms: Suchergebnisse, erkannte Laufwerke und das Protokoll aller Verschiebungen. Sie enthält keine Dateiinhalte.").small().color(Color32::GRAY));
+        for (ort, text) in [
+            (DbOrt::System, "Auf diesem Computer (Benutzerprofil) – Standard"),
+            (
+                DbOrt::Programmordner,
+                "Im Programmordner neben Dateisortierer – zum Mitnehmen, z. B. auf einem USB-Stick",
+            ),
+        ] {
+            let pfad = speicherort::pfad_fuer(ort).map(|p| p.display().to_string()).unwrap_or_default();
+            ui.horizontal(|ui| {
+                if ui.radio(self.db_ort == ort, text).clicked() && self.db_ort != ort {
+                    *umzug = Some(ort);
+                }
+            });
+            ui.label(RichText::new(format!("      {pfad}")).small().color(Color32::GRAY));
+        }
+        ui.add_space(12.0);
+
+        ui.label(RichText::new("Ort der Quarantäne").strong());
+        let mut eigener = matches!(self.einst.quarantaene_ort, QuarantaeneOrt::Eigener(_));
+        if ui
+            .radio_value(&mut eigener, false, "Im durchsuchten Ordner (Standard), z. B. E:\\Fotos\\_Quarantaene")
+            .changed()
+        {
+            self.einst.quarantaene_ort = QuarantaeneOrt::Quellordner;
+            self.einstellungen_speichern();
+        }
+        ui.horizontal(|ui| {
+            let text = match &self.einst.quarantaene_ort {
+                QuarantaeneOrt::Eigener(p) => format!("Eigener Ordner: {}", p.display()),
+                QuarantaeneOrt::Quellordner => "Eigener Ordner …".into(),
+            };
+            if ui.radio(eigener, text).clicked() || (eigener && ui.button("Ändern …").clicked()) {
+                if let Some(p) = rfd::FileDialog::new().set_title("Ordner für die Quarantäne wählen").pick_folder() {
+                    self.einst.quarantaene_ort = QuarantaeneOrt::Eigener(p);
+                    self.einstellungen_speichern();
+                }
+            }
+        });
+        ui.label(RichText::new("Liegt der eigene Ordner auf einem anderen Laufwerk, wird kopiert und geprüft statt umbenannt – langsamer und braucht Platz.").small().color(Color32::GRAY));
+
+        if let Some(ort) = *umzug {
+            let antwort = egui::Modal::new(egui::Id::unique("umzug")).show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui.heading("Speicherort der Datenbank ändern");
+                ui.label("Sollen die bisherigen Daten (gespeicherte Suchergebnisse, Verlauf, Protokoll) mitgenommen werden?");
+                ui.label(RichText::new("Empfohlen: Mitnehmen. Ohne Mitnehmen beginnt das Programm am neuen Ort ohne Gedächtnis; Quarantänen bleiben über ihr eigenes Protokoll erreichbar.").small().color(Color32::GRAY));
+                ui.add_space(8.0);
+                let mut r = None;
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("Mitnehmen").strong()).clicked() {
+                        r = Some(Some(true));
+                    }
+                    if ui.button("Neu beginnen").clicked() {
+                        r = Some(Some(false));
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        r = Some(None);
+                    }
+                });
+                r
+            });
+            match antwort.inner {
+                Some(Some(m)) => {
+                    *umzug = None;
+                    aktion = Aktion::DbUmziehen(ort, m);
+                }
+                Some(None) => *umzug = None,
+                None if antwort.should_close() => *umzug = None,
                 None => {}
             }
         }
@@ -1086,10 +1582,16 @@ impl eframe::App for App {
 
         let mut aktion = Aktion::Nichts;
         egui::CentralPanel::default().show(ui, |ui| {
-            aktion = match &mut self.zustand {
+            // Zustand kurz herausnehmen, damit Ansichten auch `self` nutzen können
+            let mut zustand = std::mem::replace(&mut self.zustand, Zustand::Bereit);
+            aktion = match &mut zustand {
                 Zustand::Bereit => self.ansicht_bereit(ui, &ctx),
                 Zustand::Sucht(v) => {
                     Self::ansicht_vorgang(ui, v, "Durchsuchen läuft …", "Beim Durchsuchen wird nichts verändert.");
+                    Aktion::Nichts
+                }
+                Zustand::Planen(v) => {
+                    Self::ansicht_vorgang(ui, v, "Vorschau wird erstellt …", "Es wird noch nichts verändert.");
                     Aktion::Nichts
                 }
                 Zustand::Ergebnis(a) => {
@@ -1099,21 +1601,33 @@ impl eframe::App for App {
                     }
                     ak
                 }
+                Zustand::Sortieren => self.ansicht_sortieren(ui),
                 Zustand::Vorschau { plan, zurueck, bestaetigen } => {
-                    Self::ansicht_vorschau(plan, bestaetigen, zurueck.is_some(), ui, &ctx)
+                    Self::ansicht_vorschau(plan, bestaetigen, zurueck, &self.einst.quarantaene_ort, ui, &ctx)
                 }
-                Zustand::Fuehrt(v, _) => {
+                Zustand::Fuehrt(v, art) => {
+                    let titel = if *art == LaufArt::Sortieren {
+                        "Dateien werden sortiert …"
+                    } else {
+                        "Dateien werden verschoben …"
+                    };
                     Self::ansicht_vorgang(
                         ui,
                         v,
-                        "Dateien werden verschoben …",
+                        titel,
                         "Abbrechen wirkt nach der aktuellen Datei – nie mitten in einer Datei.",
                     );
                     Aktion::Nichts
                 }
                 Zustand::Bericht { bericht, art } => Self::ansicht_bericht(bericht, *art, ui),
                 Zustand::Quarantaene { liste, loeschen } => Self::ansicht_quarantaene(liste, loeschen, ui, &ctx),
+                Zustand::Verlauf { liste } => Self::ansicht_verlauf(liste, ui),
+                Zustand::Einstellungen { umzug } => self.ansicht_einstellungen(umzug, ui, &ctx),
             };
+            // nur zurücklegen, wenn die Ansicht den Zustand nicht selbst gewechselt hat
+            if matches!(self.zustand, Zustand::Bereit) {
+                self.zustand = zustand;
+            }
         });
         self.aktion_ausfuehren(aktion, &ctx);
 

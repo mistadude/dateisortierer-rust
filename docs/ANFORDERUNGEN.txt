@@ -1,5 +1,5 @@
 PROJEKT: Dateisortierer mit Duplikaterkennung
-Stand: 19.12.2026 | Version der Anforderungen: 1.0 (FREIGEGEBEN)
+Stand: 20.12.2026 | Version der Anforderungen: 1.1 (FREIGEGEBEN)
 Änderungen ab jetzt nur mit Eintrag im Entscheidungsprotokoll und neuer
 Versionsnummer (1.1, 1.2 ...).
 Prioritäten: [M] = Muss (Version 1), [S] = Soll (später), [K] = Kann
@@ -181,14 +181,27 @@ F31 [M] Fehlen Modelldateien oder sind sie beschädigt (Prüfung über
         Prüfsumme), meldet das Programm das verständlich und schaltet nur
         die betroffene KI-Funktion ab. Alles andere funktioniert weiter.
         (neu 0.9)
+F32 [M] Speicherort der Datenbank wählbar: "auf diesem Computer"
+        (Benutzerprofil, Standard) oder "im Programmordner" neben der
+        Programmdatei (zum Mitnehmen, z. B. auf einem USB-Stick). Beim
+        Wechsel kann die bisherige Datenbank mitgenommen werden. (neu 1.1)
+F33 [M] Jede Quarantäne führt ein eigenes Journal auf der Festplatte
+        (manifest.jsonl: verschoben / zurückgeholt / gelöscht, Ursprung
+        auch relativ). Zurückholen und Löschen funktionieren damit an
+        jedem Computer, auch ohne dessen Datenbank. "Quarantäne verwalten"
+        findet Quarantänen in gewählten Ordnern, an bekannten Orten und
+        auf angeschlossenen Laufwerken. (neu 1.1)
 
 === 3. SICHERHEIT DER DATEIEN ===
 S1  [M] Standardmodus ist Trockenlauf: zeigt nur, was passieren würde.
 S2  [M] Nie direkt endgültig löschen. Duplikate werden in einen
-        Quarantäne-Ordner auf demselben Laufwerk verschoben. (geändert 0.5)
+        Quarantäne-Ordner verschoben. (geändert 1.1)
+        Standard: im durchsuchten Quellordner, in dem die Datei liegt
+          <Quellordner>\_Quarantaene\<Datum des Laufs>\<Nr>_<Dateiname>
+        Der Ort ist in den Einstellungen frei wählbar. Liegt er auf einem
+        anderen Laufwerk, wird kopiert und geprüft (Hinweis, F21).
         Die Quarantäne hat eine flache, kurze Struktur, damit Pfade nicht
-        zu lang werden (siehe S10, N3):
-          <Laufwerk>\_Quarantaene\<Datum des Laufs>\<Nr>_<Dateiname>
+        zu lang werden (siehe S10, N3).
         Die laufende Nummer verhindert, dass gleichnamige Dateien sich
         überschreiben. Eine Manifest-Datei hält für jede Datei den
         vollständigen Ursprungspfad und den Hash fest; daraus kann jede
@@ -424,6 +437,11 @@ Datum      | Entscheidung                                   | Begründung       
 19.12.2026 | Stufen nie gleichzeitig im Speicher (N19)      | 8 GB RAM                                      | Gemini + Claude
 19.12.2026 | Große Listen als Kriterium für Oberfläche (A2) | 500.000+ Dateien                              | Gemini
 19.12.2026 | Anforderungen als Version 1.0 freigegeben      | Reviews finden nur noch Details               | Auftraggeber
+20.12.2026 | Kleine Verbesserungen nur mit dem nächsten Meilenstein | Zeit und Aufwand sparen               | Auftraggeber
+20.12.2026 | Quarantäne standardmäßig im Quellordner, frei wählbar (S2) | externe Platten: nichts auf die lokale Platte | Auftraggeber
+20.12.2026 | Datenbank-Ort System/Programmordner (F32)      | Betrieb vom USB-Stick                         | Auftraggeber
+20.12.2026 | Quarantäne-Journal auf der Platte (F33)        | Zurückholen an jedem Computer                 | Claude + Auftraggeber
+20.12.2026 | M4 ohne Zwischenschritt (alles in einem)       | Wunsch Auftraggeber                           | Auftraggeber
 
 === 8. ÄNDERUNGSVERLAUF ===
 0.1  17.12.2026  Erste Fassung (Claude)
@@ -436,3 +454,4 @@ Datum      | Entscheidung                                   | Begründung       
 0.8  19.12.2026  F29 verworfen, Oberfläche rein in Rust (A2)
 0.9  19.12.2026  Drittes Gemini-Review; KI in Version 1; Variante B (N6); F30, F31
 1.0  19.12.2026  Freigabe durch Auftraggeber (inhaltlich identisch mit 0.9)
+1.1  20.12.2026  S2 geändert (Quarantäne-Ort), F32 Datenbank-Ort, F33 Quarantäne-Journal

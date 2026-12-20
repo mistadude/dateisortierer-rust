@@ -13,7 +13,7 @@ pub use rusqlite;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Aktuelle Schema-Version. Bei Änderungen erhöhen und Migration ergänzen.
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 pub struct Datenbank {
     pub verbindung: Connection,
@@ -94,7 +94,48 @@ impl Datenbank {
         if version < 2 {
             self.schema_v2()?;
         }
+        if version < 3 {
+            self.verbindung.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS einstellungen (
+                    schluessel TEXT PRIMARY KEY,
+                    wert       TEXT NOT NULL
+                );
+                PRAGMA user_version = 3;
+                COMMIT;",
+            )?;
+        }
         Ok(())
+    }
+
+    // ---------------------------------------------------- Einstellungen --
+
+    pub fn einstellung(&self, schluessel: &str) -> rusqlite::Result<Option<String>> {
+        self.verbindung
+            .query_row("SELECT wert FROM einstellungen WHERE schluessel = ?1", [schluessel], |r| r.get(0))
+            .optional()
+    }
+
+    pub fn einstellung_setzen(&self, schluessel: &str, wert: Option<&str>) -> rusqlite::Result<()> {
+        match wert {
+            Some(w) => self.verbindung.execute(
+                "INSERT INTO einstellungen (schluessel, wert) VALUES (?1, ?2)
+                 ON CONFLICT(schluessel) DO UPDATE SET wert = excluded.wert",
+                params![schluessel, w],
+            )?,
+            None => self.verbindung.execute("DELETE FROM einstellungen WHERE schluessel = ?1", [schluessel])?,
+        };
+        Ok(())
+    }
+
+    /// Alles aus dem WAL in die Hauptdatei schreiben (vor dem Kopieren).
+    pub fn zusammenfuehren(&self) -> rusqlite::Result<()> {
+        self.verbindung.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    /// Datenbank-id eines Laufwerks über seine Kennung.
+    pub fn laufwerk_id(&self, kennung: &str) -> rusqlite::Result<Option<i64>> {
+        self.verbindung.query_row("SELECT id FROM laufwerke WHERE kennung = ?1", [kennung], |r| r.get(0)).optional()
     }
 
     /// Version 2 (M3): Läufe und Aktions-Journal [S3, S8].
