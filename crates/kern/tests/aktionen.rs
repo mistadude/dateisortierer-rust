@@ -286,8 +286,10 @@ fn zurueckholen_ohne_datenbank_und_mit_anderem_laufwerksbuchstaben() {
     fs::rename(&u.daten, &neu).unwrap();
     let qs = quarantaene::finden(std::slice::from_ref(&neu));
     assert_eq!(qs.len(), 1);
+    // Pfade normalisiert vergleichen (Windows: Kurznamen wie RUNNER~1)
+    let neu_norm = plattform::normalisieren(&neu).unwrap();
     assert!(
-        qs[0].dateien[0].ursprung.starts_with(&neu),
+        qs[0].dateien[0].ursprung.starts_with(&neu_norm),
         "Ursprung relativ zur neuen Lage: {:?}",
         qs[0].dateien[0].ursprung
     );
