@@ -4,6 +4,12 @@ Regel (Auftraggeber, 20.12.2026): Kleine Verbesserungen bekommen keine eigene
 Zwischenversion, sondern werden mit dem nächsten Meilenstein eingebaut.
 
 Offen
+- [M4] Quarantäne-Ort (Wunsch Auftraggeber 20.12.2026, ändert S2):
+  Standard = im durchsuchten Quellordner: <Quellordner>\_Quarantaene\<Datum>\
+  (bei mehreren Quellordnern je Quelle ein eigener). Zusätzlich in der
+  Oberfläche frei wählbar. Liegt der gewählte Ort auf einem anderen
+  Laufwerk: Hinweis (Kopieren + Prüfen, langsamer, braucht Platz [F21]).
+  Anforderungen dazu als Version 1.1 nachziehen.
 - [M4] Speicherort der Datenbank in den Einstellungen änderbar (z. B. für
   den Betrieb ganz von einem USB-Stick). Aus Rückfrage vom 20.12.2026.
 - [M4] Behalten-Regel erweitern [F9]: bevorzugter Ordner, Namen wie
