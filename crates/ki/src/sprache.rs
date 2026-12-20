@@ -64,7 +64,9 @@ unklar = nichts davon oder nicht erkennbar";
 const TEXT_FRAGE: &str = "Ist dieses Dokument eine Rechnung oder ein Vertrag? Antworte mit genau einem Wort:\n\
 rechnung = Rechnung, Quittung, Kassenbon, Gutschrift (auch englisch: invoice, receipt, bill)\n\
 vertrag = Vertrag, Vereinbarung, Vertragsbedingungen (auch englisch: contract, agreement, lease)\n\
-unklar = etwas anderes (z. B. Brief, Anleitung, Bescheid, Angebot)";
+unklar = etwas anderes (z. B. Brief, Anleitung, Bescheid, Angebot)\n\
+Wichtig: Fordert das Dokument zur Zahlung eines Betrags auf, ist es eine rechnung – auch wenn es sich auf \
+einen Vertrag bezieht. Ein vertrag regelt Rechte und Pflichten der Vertragsparteien und wird unterschrieben.";
 
 fn chat(nutzer: &str) -> String {
     // Qwen-Chatformat; der leere Denkblock schaltet das "Nachdenken" ab

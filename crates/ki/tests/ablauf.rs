@@ -146,7 +146,7 @@ fn ohne_modelle_nur_regeln() {
     let mut plan = plan;
     let i = plan.aktionen.iter().position(|a| a.quelle.ends_with("bild.png")).unwrap();
     let weg = plan.aktionen.remove(i);
-    ki::analyse::ablehnen(&u.db, &[weg.quelle.clone()]).unwrap();
+    ki::analyse::ablehnen(&u.db, std::slice::from_ref(&weg.quelle)).unwrap();
 
     // Ausführen (erst nach Bestätigung in der Oberfläche) [F25]
     let bericht = kern::aktionen::ausfuehren(&plan, &u.db, &abbruch, &mut |_| {}).unwrap();

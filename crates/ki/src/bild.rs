@@ -25,6 +25,8 @@ pub enum Gruppe {
     Rechnung,
     Vertrag,
     Dokument,
+    /// Grafiken ohne Thema (Zeichnung, Logo, Muster …) – bleiben unklar
+    Sonstiges,
 }
 
 pub const BESCHREIBUNGEN: &[(Gruppe, &str)] = &[
@@ -54,6 +56,12 @@ pub const BESCHREIBUNGEN: &[(Gruppe, &str)] = &[
     (Gruppe::Vertrag, "a scanned contract document"),
     (Gruppe::Dokument, "a scanned document page with text"),
     (Gruppe::Dokument, "a photo of a printed letter"),
+    (Gruppe::Sonstiges, "an abstract pattern"),
+    (Gruppe::Sonstiges, "a drawing"),
+    (Gruppe::Sonstiges, "a logo"),
+    (Gruppe::Sonstiges, "an icon"),
+    (Gruppe::Sonstiges, "a diagram"),
+    (Gruppe::Sonstiges, "a cartoon illustration"),
 ];
 
 const GROESSE: u32 = 224;
@@ -66,6 +74,7 @@ pub struct Anteile {
     pub rechnung: f32,
     pub vertrag: f32,
     pub dokument: f32,
+    pub sonstiges: f32,
 }
 
 impl Anteile {
@@ -216,6 +225,7 @@ impl Bildmodell {
                         Gruppe::Rechnung => a.rechnung += w,
                         Gruppe::Vertrag => a.vertrag += w,
                         Gruppe::Dokument => a.dokument += w,
+                        Gruppe::Sonstiges => a.sonstiges += w,
                     }
                 }
                 a
@@ -313,7 +323,7 @@ mod tests {
     use crate::regeln::Bildmerkmale;
 
     fn a(b: f32, f: f32, r: f32, v: f32, d: f32) -> Anteile {
-        Anteile { bildschirm: b, foto: f, rechnung: r, vertrag: v, dokument: d }
+        Anteile { bildschirm: b, foto: f, rechnung: r, vertrag: v, dokument: d, sonstiges: 0.0 }
     }
 
     #[test]
