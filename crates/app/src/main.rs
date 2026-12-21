@@ -14,6 +14,9 @@ fn main() -> eframe::Result<()> {
     if args.len() == 3 && args[1] == ki::text::PDF_ARGUMENT {
         std::process::exit(ki::text::hilfsprozess(std::path::Path::new(&args[2])));
     }
+    if args.len() == 3 && args[1] == ki::text::PDF_BILD_ARGUMENT {
+        std::process::exit(ki::text::hilfsprozess_bild(std::path::Path::new(&args[2])));
+    }
     if let Ok(exe) = std::env::current_exe() {
         ki::text::hilfsprogramm_setzen(exe);
     }

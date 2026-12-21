@@ -256,6 +256,15 @@ def main():
     pdf("unklar_anleitung.pdf", "Bedienungsanleitung Kaffeemaschine",
         ["Vor dem ersten Gebrauch den Wassertank ausspülen.", "Bohnen einfüllen und Mahlgrad einstellen.",
          "Die Maschine regelmäßig entkalken.", "Bei Störungen den Kundendienst kontaktieren."])
+    # eingescanntes PDF ohne Text (nur ein Bild je Seite) -> Texterkennung
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    scan = os.path.join(ZIEL, "_scan_tmp.jpg")
+    seite(VERTRAG_DE, "MIETVERTRAG").convert("L").save(scan, quality=85)
+    c = canvas.Canvas(os.path.join(ZIEL, "vertrag_scan_ohne_text.pdf"), pagesize=A4)
+    c.drawImage(scan, 0, 0, width=A4[0], height=A4[1])
+    c.save()
+    os.remove(scan)
     # gemischt: Rechnung zu einem Vertrag -> Sprachmodell entscheidet
     with open(os.path.join(ZIEL, "rechnung_wartungsvertrag.txt"), "w", encoding="utf-8") as f:
         f.write("Rechnung zum Wartungsvertrag Nr. 2023-17\nRechnungsnummer 5531\n"

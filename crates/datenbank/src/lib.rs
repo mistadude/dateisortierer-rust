@@ -13,7 +13,7 @@ pub use rusqlite;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Aktuelle Schema-Version. Bei Änderungen erhöhen und Migration ergänzen.
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 /// Ein gespeichertes KI-Ergebnis [F26].
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +139,20 @@ impl Datenbank {
                 COMMIT;",
             )?;
         }
+        if version < 5 {
+            // Vom Nutzer zugeordnete Beispielbilder (Bildmerkmale) [F34]
+            self.verbindung.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS ki_beispiele (
+                    id      INTEGER PRIMARY KEY,
+                    merkmal BLOB    NOT NULL,
+                    thema   TEXT    NOT NULL,
+                    zeit    INTEGER NOT NULL
+                );
+                PRAGMA user_version = 5;
+                COMMIT;",
+            )?;
+        }
         Ok(())
     }
 
@@ -176,9 +190,32 @@ impl Datenbank {
         Ok(())
     }
 
-    /// Alle KI-Ergebnisse löschen (z. B. nach Modellwechsel gewünscht).
+    /// Alle KI-Ergebnisse und gelernten Beispiele löschen.
     pub fn ki_vergessen(&self) -> rusqlite::Result<usize> {
-        self.verbindung.execute("DELETE FROM ki_ergebnisse", [])
+        let n = self.verbindung.execute("DELETE FROM ki_ergebnisse", [])?;
+        self.verbindung.execute("DELETE FROM ki_beispiele", [])?;
+        Ok(n)
+    }
+
+    /// Beispielbild merken (Bildmerkmal als f32, Little Endian) [F34].
+    pub fn ki_beispiel_speichern(&self, merkmal: &[f32], thema: &str) -> rusqlite::Result<()> {
+        let b: Vec<u8> = merkmal.iter().flat_map(|x| x.to_le_bytes()).collect();
+        self.verbindung.execute(
+            "INSERT INTO ki_beispiele (merkmal, thema, zeit) VALUES (?1, ?2, ?3)",
+            params![b, thema, jetzt()],
+        )?;
+        Ok(())
+    }
+
+    /// Alle gemerkten Beispiele: (Bildmerkmal, Thema).
+    pub fn ki_beispiele(&self) -> rusqlite::Result<Vec<(Vec<f32>, String)>> {
+        let mut st = self.verbindung.prepare("SELECT merkmal, thema FROM ki_beispiele ORDER BY id")?;
+        let zeilen = st.query_map([], |r| {
+            let b: Vec<u8> = r.get(0)?;
+            let m = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            Ok((m, r.get::<_, String>(1)?))
+        })?;
+        zeilen.collect()
     }
 
     // ---------------------------------------------------- Einstellungen --

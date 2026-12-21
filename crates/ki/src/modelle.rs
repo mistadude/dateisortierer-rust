@@ -22,7 +22,7 @@ pub struct Verzeichnis {
 pub struct Eintrag {
     pub id: String,
     pub name: String,
-    /// "bild" (Stufe 2, fest) oder "sprache" (Stufe 3, wählbar)
+    /// "bild" (Bildmodell), "ocr" (Texterkennung) oder "sprache" (seit 0.7 ungenutzt)
     pub art: String,
     #[serde(default)]
     pub beschreibung: String,
@@ -163,6 +163,11 @@ pub fn sprachmodelle(liste: &[Modell]) -> Vec<&Modell> {
 
 pub fn bildmodell(liste: &[Modell]) -> Option<&Modell> {
     liste.iter().find(|m| m.eintrag.art == "bild" && m.vorhanden)
+}
+
+/// Texterkennung (OCR) [F35].
+pub fn texterkennung(liste: &[Modell]) -> Option<&Modell> {
+    liste.iter().find(|m| m.eintrag.art == "ocr" && m.vorhanden)
 }
 
 /// Empfohlenes Sprachmodell für den Arbeitsspeicher dieses Rechners [F30]:

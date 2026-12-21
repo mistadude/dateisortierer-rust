@@ -179,17 +179,7 @@ impl Bildmodell {
 
     /// Bild für das Modell vorbereiten: 224×224, Werte −1 … 1.
     pub fn vorbereiten(pfad: &Path) -> Result<Vec<f32>, String> {
-        let mut leser = image::ImageReader::open(pfad).map_err(fehler)?.with_guessed_format().map_err(fehler)?;
-        let mut grenzen = image::Limits::default();
-        grenzen.max_alloc = Some(1024 * 1024 * 1024);
-        leser.limits(grenzen);
-        let bild = leser.decode().map_err(|e| format!("Bild nicht lesbar: {e}"))?;
-        // grob verkleinern, dann genau (schneller bei großen Fotos)
-        let bild = if bild.width() > 4 * GROESSE || bild.height() > 4 * GROESSE {
-            bild.thumbnail(4 * GROESSE, 4 * GROESSE)
-        } else {
-            bild
-        };
+        let bild = oeffnen_klein(pfad, 4 * GROESSE)?;
         let rgb = bild.resize_exact(GROESSE, GROESSE, image::imageops::FilterType::Triangle).to_rgb8();
         let n = (GROESSE * GROESSE) as usize;
         let mut v = vec![0f32; 3 * n];
@@ -201,8 +191,9 @@ impl Bildmodell {
         Ok(v)
     }
 
-    /// Anteile je Gruppe für mehrere vorbereitete Bilder.
-    pub fn bewerten(&self, bilder: &[Vec<f32>]) -> Result<Vec<Anteile>, String> {
+    /// Anteile je Gruppe und Bildmerkmale (normiert, für Ähnlichkeit) für
+    /// mehrere vorbereitete Bilder.
+    pub fn bewerten(&self, bilder: &[Vec<f32>]) -> Result<Vec<(Anteile, Vec<f32>)>, String> {
         if bilder.is_empty() {
             return Ok(Vec::new());
         }
@@ -215,8 +206,10 @@ impl Bildmodell {
             .and_then(|l| (l * self.skala as f64)? + self.versatz as f64)
             .map_err(fehler)?;
         let p = candle_nn::ops::softmax(&logits, D::Minus1).and_then(|p| p.to_vec2::<f32>()).map_err(fehler)?;
+        let m = merkmale.to_vec2::<f32>().map_err(fehler)?;
         Ok(p.into_iter()
-            .map(|zeile| {
+            .zip(m)
+            .map(|(zeile, merkmal)| {
                 let mut a = Anteile::default();
                 for ((gruppe, _), w) in BESCHREIBUNGEN.iter().zip(zeile) {
                     match gruppe {
@@ -228,10 +221,45 @@ impl Bildmodell {
                         Gruppe::Sonstiges => a.sonstiges += w,
                     }
                 }
-                a
+                (a, merkmal)
             })
             .collect())
     }
+}
+
+/// Bild öffnen (Format am Inhalt erkennen, Drehung aus EXIF anwenden).
+pub fn oeffnen(pfad: &Path) -> Result<image::DynamicImage, String> {
+    oeffnen_klein(pfad, u32::MAX)
+}
+
+/// Wie `oeffnen`, aber höchstens `max` Pixel an der längeren Seite.
+pub fn oeffnen_klein(pfad: &Path, max: u32) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder;
+    let mut leser = image::ImageReader::open(pfad).map_err(fehler)?.with_guessed_format().map_err(fehler)?;
+    let mut grenzen = image::Limits::default();
+    grenzen.max_alloc = Some(1024 * 1024 * 1024);
+    leser.limits(grenzen);
+    let mut decoder = leser.into_decoder().map_err(|e| format!("Bild nicht lesbar: {e}"))?;
+    let drehung = decoder.orientation().ok();
+    let mut bild = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("Bild nicht lesbar: {e}"))?;
+    if bild.width() > max || bild.height() > max {
+        bild = bild.thumbnail(max, max);
+    }
+    if let Some(d) = drehung {
+        bild.apply_orientation(d);
+    }
+    Ok(bild)
+}
+
+/// Vorschaubild für die Rückfrage: (Breite, Höhe, RGBA-Bytes).
+pub fn vorschaubild(pfad: &Path, groesse: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let b = oeffnen_klein(pfad, groesse.max(1) * 3).ok()?.thumbnail(groesse, groesse).to_rgba8();
+    Some((b.width(), b.height(), b.into_raw()))
+}
+
+/// Ähnlichkeit zweier normierter Bildmerkmale (−1 … 1).
+pub fn aehnlichkeit(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 fn normieren(t: &Tensor) -> candle_core::Result<Tensor> {
@@ -243,9 +271,10 @@ fn normieren(t: &Tensor) -> candle_core::Result<Tensor> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Urteil {
     Fertig(Befund),
-    /// Unsicher oder dokumentartig: das Sprachmodell soll entscheiden
-    /// (ohne Sprachmodell: der beigefügte Befund gilt).
-    Sprachmodell(Befund),
+    /// Dokumentartig: Texterkennung soll entscheiden (sonst gilt der Befund).
+    Dokument(Befund),
+    /// Unsicher: bleibt liegen bzw. kommt in die Rückfrage [F34].
+    Offen(Befund),
 }
 
 /// Regeln (Stufe 1) und Bildmodell (Stufe 2) zusammenführen.
@@ -273,11 +302,11 @@ pub fn zusammenfuehren(m: &crate::regeln::Bildmerkmale, a: &Anteile) -> Urteil {
         } else {
             Befund::unklar(2, format!("Dokument, Art unklar ({} %)", pz(dok)))
         };
-        return Urteil::Sprachmodell(ersatz);
+        return Urteil::Dokument(ersatz);
     }
     if a.sonstiges >= 0.6 && !m.name_screenshot && m.kamera.is_none() {
         // Grafik, Zeichnung, Logo, Muster: keins der Themen
-        return Urteil::Fertig(Befund::unklar(2, format!("Grafik/Zeichnung ({} %)", pz(a.sonstiges))));
+        return Urteil::Offen(Befund::unklar(2, format!("Grafik/Zeichnung ({} %)", pz(a.sonstiges))));
     }
     if m.name_screenshot && a.bildschirm >= 0.2 {
         return Urteil::Fertig(Befund::neu(
@@ -297,10 +326,7 @@ pub fn zusammenfuehren(m: &crate::regeln::Bildmerkmale, a: &Anteile) -> Urteil {
             ));
         }
         // Kamera, aber Bildschirm-Inhalt: abfotografierter Bildschirm?
-        return Urteil::Sprachmodell(Befund::unklar(
-            2,
-            format!("Kamera-Foto mit Bildschirm-Inhalt ({} %)", pz(a.bildschirm)),
-        ));
+        return Urteil::Offen(Befund::unklar(2, format!("Kamera-Foto mit Bildschirm-Inhalt ({} %)", pz(a.bildschirm))));
     }
     if a.bildschirm >= 0.75 || (m.bildschirmmass && a.bildschirm >= 0.5) {
         return Urteil::Fertig(Befund::neu(
@@ -318,7 +344,7 @@ pub fn zusammenfuehren(m: &crate::regeln::Bildmerkmale, a: &Anteile) -> Urteil {
     } else {
         Befund::unklar(2, format!("unsicher (Screenshot {} %, Foto {} %)", pz(a.bildschirm), pz(a.foto)))
     };
-    Urteil::Sprachmodell(ersatz)
+    Urteil::Offen(ersatz)
 }
 
 #[cfg(test)]
@@ -336,12 +362,12 @@ mod tests {
         let leer = Bildmerkmale::default();
         // Kamera-Foto einer Rechnung: Inhalt geht vor
         assert!(matches!(zusammenfuehren(&kamera, &a(0.0, 0.1, 0.85, 0.0, 0.05)),
-            Urteil::Sprachmodell(b) if b.thema == Thema::Rechnung));
+            Urteil::Dokument(b) if b.thema == Thema::Rechnung));
         assert!(matches!(zusammenfuehren(&kamera, &a(0.1, 0.9, 0.0, 0.0, 0.0)),
             Urteil::Fertig(b) if b.thema == Thema::Foto));
         assert!(matches!(zusammenfuehren(&leer, &a(0.9, 0.1, 0.0, 0.0, 0.0)),
             Urteil::Fertig(b) if b.thema == Thema::Screenshot));
         assert!(matches!(zusammenfuehren(&leer, &a(0.5, 0.5, 0.0, 0.0, 0.0)),
-            Urteil::Sprachmodell(b) if b.thema == Thema::Unklar));
+            Urteil::Offen(b) if b.thema == Thema::Unklar));
     }
 }

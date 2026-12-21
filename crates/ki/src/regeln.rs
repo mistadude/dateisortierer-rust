@@ -34,6 +34,10 @@ pub fn art(pfad: &Path) -> Art {
     }
 }
 
+pub fn ist_pdf(pfad: &Path) -> bool {
+    pfad.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
 /// Merkmale eines Bildes aus Name und Metadaten.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bildmerkmale {
@@ -250,12 +254,19 @@ pub fn enthaelt_wort(text: &str, wort: &str) -> bool {
     false
 }
 
+/// Klein schreiben und Umlaute vereinfachen (ä -> a, ß -> ss): Die
+/// Texterkennung liefert keine Umlaute, Dateinamen manchmal auch nicht.
+pub fn falten(s: &str) -> String {
+    s.to_lowercase().replace('ä', "a").replace('ö', "o").replace('ü', "u").replace('ß', "ss")
+}
+
 /// Punkte für Rechnung und Vertrag (Text + Dateiname).
 pub fn punkte(text: &str, name: &str) -> (u32, u32) {
-    let t = text.to_lowercase();
-    let n = name.to_lowercase().replace(['_', '-', '.'], " ");
-    let zaehle =
-        |liste: &[(&str, u32)]| -> u32 { liste.iter().filter(|(w, _)| enthaelt_wort(&t, w)).map(|(_, g)| g).sum() };
+    let t = falten(text);
+    let n = falten(name).replace(['_', '-', '.'], " ");
+    let zaehle = |liste: &[(&str, u32)]| -> u32 {
+        liste.iter().filter(|(w, _)| enthaelt_wort(&t, &falten(w))).map(|(_, g)| g).sum()
+    };
     let mut r = zaehle(RECHNUNG);
     let mut v = zaehle(VERTRAG);
     // Dateiname: starkes Zeichen
@@ -321,6 +332,8 @@ mod tests {
         assert!(!enthaelt_wort("berechnung der fläche", "rechnung"));
         assert!(enthaelt_wort("§ 5 kündigung", "§"));
         assert!(enthaelt_wort("ä rechnung", "rechnung"));
+        // Texterkennung ohne Umlaute
+        assert_eq!(punkte("Kundigungsfrist", "").1, punkte("Kündigungsfrist", "").1);
     }
 
     #[test]

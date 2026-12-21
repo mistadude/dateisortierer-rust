@@ -28,15 +28,27 @@ pub fn hilfsprogramm_setzen(exe: PathBuf) {
     let _ = HILFSPROGRAMM.set(exe);
 }
 
-/// Einstieg des Hilfsprozesses: Text auf die Standardausgabe schreiben.
-pub fn hilfsprozess(pfad: &Path) -> i32 {
+/// Argument für den Hilfsprozess, der das Bild der ersten Seite liefert
+/// (eingescannte PDFs ohne Text -> Texterkennung).
+pub const PDF_BILD_ARGUMENT: &str = "--ki-pdf-bild";
+
+fn ausgeben(daten: &[u8]) -> i32 {
     use std::io::Write;
-    let text = pdf_direkt(pfad).unwrap_or_default();
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(MARKE.as_bytes());
-    let _ = out.write_all(text.as_bytes());
+    let _ = out.write_all(daten);
     let _ = out.flush();
     0
+}
+
+/// Einstieg des Hilfsprozesses: Text auf die Standardausgabe schreiben.
+pub fn hilfsprozess(pfad: &Path) -> i32 {
+    ausgeben(pdf_direkt(pfad).unwrap_or_default().as_bytes())
+}
+
+/// Einstieg des Hilfsprozesses: Bild der ersten Seite (kodiert) ausgeben.
+pub fn hilfsprozess_bild(pfad: &Path) -> i32 {
+    ausgeben(&seitenbild_direkt(pfad).unwrap_or_default())
 }
 
 fn kuerzen(mut s: String) -> String {
@@ -59,24 +71,75 @@ fn pdf_direkt(pfad: &Path) -> Option<String> {
     }
 }
 
+/// Größtes Bild der ersten Seite als kodierte Bilddatei (JPEG oder PNG).
+/// Eingescannte PDFs bestehen meist aus genau einem Bild je Seite.
+fn seitenbild_direkt(pfad: &Path) -> Option<Vec<u8>> {
+    let daten = std::fs::read(pfad).ok()?;
+    std::panic::catch_unwind(|| -> Option<Vec<u8>> {
+        let doc = lopdf::Document::load_mem(&daten).ok()?;
+        let (_, &seite) = doc.get_pages().iter().next()?;
+        let bilder = doc.get_page_images(seite).ok()?;
+        let b = bilder.iter().max_by_key(|b| b.width * b.height)?;
+        if b.width < 200 || b.height < 200 {
+            return None;
+        }
+        let filter = b.filters.clone().unwrap_or_default();
+        if filter.iter().any(|f| f == "DCTDecode") {
+            return Some(b.content.to_vec());
+        }
+        // unkomprimiert oder Flate, 8 Bit, RGB oder Grau
+        if b.bits_per_component != Some(8) || filter.iter().any(|f| f != "FlateDecode") {
+            return None;
+        }
+        let roh = doc.get_object(b.id).ok()?.as_stream().ok()?.decompressed_content().ok()?;
+        let (w, h) = (b.width as u32, b.height as u32);
+        let bild = match b.color_space.as_deref() {
+            Some("DeviceRGB") => image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, roh)?),
+            Some("DeviceGray") => image::DynamicImage::ImageLuma8(image::GrayImage::from_raw(w, h, roh)?),
+            _ => return None,
+        };
+        let mut v = std::io::Cursor::new(Vec::new());
+        bild.write_to(&mut v, image::ImageFormat::Png).ok()?;
+        Some(v.into_inner())
+    })
+    .ok()
+    .flatten()
+}
+
 /// Text eines PDF (None: kein Text, beschädigt oder Zeitlimit).
 pub fn pdf(pfad: &Path) -> Option<String> {
+    let v = geschuetzt(pfad, PDF_ARGUMENT, |p| pdf_direkt(p).map(String::into_bytes))?;
+    Some(kuerzen(String::from_utf8_lossy(&v).into_owned()))
+}
+
+/// Bild der ersten Seite eines PDF (für die Texterkennung).
+pub fn pdf_seitenbild(pfad: &Path) -> Option<image::DynamicImage> {
+    let v = geschuetzt(pfad, PDF_BILD_ARGUMENT, seitenbild_direkt)?;
+    if v.is_empty() {
+        return None;
+    }
+    image::load_from_memory(&v).ok()
+}
+
+/// Im Hilfsprozess ausführen (falls angemeldet), sonst im eigenen Prozess
+/// mit Zeitlimit.
+fn geschuetzt(pfad: &Path, argument: &str, direkt: fn(&Path) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     match HILFSPROGRAMM.get() {
-        Some(exe) => pdf_hilfsprozess(exe, pfad),
+        Some(exe) => hilfsprozess_starten(exe, argument, pfad),
         None => {
             let p = pfad.to_path_buf();
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(pdf_direkt(&p));
+                let _ = tx.send(direkt(&p));
             });
             rx.recv_timeout(PDF_ZEITLIMIT).ok().flatten()
         }
     }
 }
 
-fn pdf_hilfsprozess(exe: &Path, pfad: &Path) -> Option<String> {
+fn hilfsprozess_starten(exe: &Path, argument: &str, pfad: &Path) -> Option<Vec<u8>> {
     let mut cmd = Command::new(exe);
-    cmd.arg(PDF_ARGUMENT).arg(pfad).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.arg(argument).arg(pfad).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -87,7 +150,7 @@ fn pdf_hilfsprozess(exe: &Path, pfad: &Path) -> Option<String> {
     let mut ausgabe = kind.stdout.take()?;
     let leser = std::thread::spawn(move || {
         let mut v = Vec::new();
-        let _ = ausgabe.by_ref().take((MAX_ZEICHEN * 8) as u64).read_to_end(&mut v);
+        let _ = ausgabe.by_ref().take(64 * 1024 * 1024).read_to_end(&mut v);
         v
     });
     let start = Instant::now();
@@ -103,9 +166,10 @@ fn pdf_hilfsprozess(exe: &Path, pfad: &Path) -> Option<String> {
         }
     }
     let v = leser.join().ok()?;
-    let s = String::from_utf8_lossy(&v);
-    let i = s.rfind(MARKE)?;
-    Some(kuerzen(s[i + MARKE.len()..].to_string()))
+    // Ausgabe nach der ersten Marke (davor evtl. Meldungen der Bibliothek)
+    let m = MARKE.as_bytes();
+    let i = v.windows(m.len()).position(|w| w == m)?;
+    Some(v[i + m.len()..].to_vec())
 }
 
 /// Text aus einer XML-Datei in einem ZIP (DOCX, ODT).

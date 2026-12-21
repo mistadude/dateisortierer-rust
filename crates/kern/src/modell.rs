@@ -119,8 +119,10 @@ pub enum Phase {
     KiRegeln,
     /// KI: Bildmodell [F28]
     KiBild,
-    /// KI: Sprachmodell [F28]
+    /// KI: Sprachmodell [F28] (seit 0.7 nicht mehr genutzt)
     KiSprache,
+    /// KI: Texterkennung (OCR) [F35]
+    KiText,
 }
 
 impl Phase {
@@ -135,6 +137,7 @@ impl Phase {
             Phase::KiRegeln => "KI: schnelle Erkennung (Kamera-Daten, Namen, Text der Dokumente)",
             Phase::KiBild => "KI: Bilder prüfen (Bildmodell)",
             Phase::KiSprache => "KI: unklare Dateien prüfen (Sprachmodell)",
+            Phase::KiText => "KI: Text in Dokument-Fotos und Scans lesen (Texterkennung)",
         }
     }
 }

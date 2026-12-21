@@ -1,6 +1,6 @@
 [package]
 name = "ki"
-description = "Themen-Erkennung mit lokaler KI (M6): Regeln, Bildmodell, Sprachmodell"
+description = "Themen-Erkennung mit lokaler KI: Regeln, Bildmodell, Texterkennung, Rückfrage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,11 +18,18 @@ kamadak-exif = "0.6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 pdf-extract = "0.9"
+lopdf = { version = "0.36", default-features = false }
+ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
 candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
-llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["mtmd", "sampler"] }
+# Sprachmodell (Qwen über llama.cpp): seit 0.7 abgeschaltet, Code bleibt erhalten
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["mtmd", "sampler"], optional = true }
+
+[features]
+sprachmodell = ["dep:llama-cpp-2"]
 
 [dev-dependencies]
 tempfile.workspace = true

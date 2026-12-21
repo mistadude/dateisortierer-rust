@@ -4,6 +4,7 @@
 //! Jede Änderung erst nach Vorschau (Trockenlauf) und Bestätigung (S1, S11,
 //! F25). Dazu: Quarantäne verwalten, Verlauf mit Rückgängig, Einstellungen.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -18,11 +19,51 @@ use kern::sortieren::{self, Ziel};
 use kern::speicherort::{self, DbOrt};
 use kern::{format, Ergebnis, Fehler, Fehlschlag, Fortschritt, ScanOptionen};
 
-const ORANGE: Color32 = Color32::from_rgb(170, 90, 0);
-const ROT: Color32 = Color32::from_rgb(180, 0, 0);
 /// Hinweis für in der KI-Vorschau weggelassene Dateien.
 const WEGGELASSEN: &str = "vom Nutzer weggelassen";
-const GRUEN: Color32 = Color32::from_rgb(0, 110, 0);
+
+// Farben passend zur Darstellung (hell/dunkel) [N20]
+static DUNKEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn dunkel() -> bool {
+    DUNKEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+fn orange() -> Color32 {
+    if dunkel() {
+        Color32::from_rgb(255, 170, 70)
+    } else {
+        Color32::from_rgb(170, 90, 0)
+    }
+}
+fn rot() -> Color32 {
+    if dunkel() {
+        Color32::from_rgb(255, 110, 100)
+    } else {
+        Color32::from_rgb(180, 0, 0)
+    }
+}
+fn gruen() -> Color32 {
+    if dunkel() {
+        Color32::from_rgb(110, 210, 110)
+    } else {
+        Color32::from_rgb(0, 110, 0)
+    }
+}
+/// Hintergrund für Warn-Kästen.
+fn warn_flaeche() -> Color32 {
+    if dunkel() {
+        Color32::from_rgb(70, 55, 20)
+    } else {
+        warn_flaeche()
+    }
+}
+/// Hintergrund für Hinweis-Kästen.
+fn info_flaeche() -> Color32 {
+    if dunkel() {
+        Color32::from_rgb(25, 50, 75)
+    } else {
+        info_flaeche()
+    }
+}
 
 /// Nachrichten vom Hintergrund-Thread an die Oberfläche.
 enum Nachricht {
@@ -30,7 +71,7 @@ enum Nachricht {
     SucheFertig(Box<Ergebnis>),
     PlanFertig(Box<Plan>),
     /// Plan der Themen-Sortierung (KI) [F24, F25]
-    KiPlanFertig(Box<Plan>),
+    KiAnalyseFertig(Box<ki::KiErgebnis>),
     AusfuehrungFertig(Box<LaufBericht>),
     Fehlschlag(Fehlschlag),
 }
@@ -91,6 +132,18 @@ enum Zustand {
     /// KI-Themen: Ordner und Modell wählen [F24, F30]
     Ki,
     KiAnalyse(Vorgang),
+    /// Rückfrage mit Vorschaubildern [F34]
+    KiRueckfrage {
+        erg: Box<ki::KiErgebnis>,
+        gruppen: Vec<ki::Gruppe>,
+        /// Auswahl je Datei der aktuellen Gruppe
+        auswahl: Vec<bool>,
+        /// übersprungene Dateien
+        ausgenommen: HashSet<usize>,
+        /// bisher zugeordnet bzw. übertragen
+        zugeordnet: usize,
+        uebertragen: usize,
+    },
     Vorschau {
         plan: Box<Plan>,
         zurueck: Zurueck,
@@ -210,6 +263,11 @@ enum Aktion {
     KiZeigen(Option<Vec<PathBuf>>),
     KiStarten,
     KiVergessen,
+    /// Rückfrage: gewählte Dateien gehören zu diesem Thema [F34]
+    KiZuordnen(ki::Thema),
+    KiUeberspringen,
+    KiZurVorschau,
+    Darstellung(&'static str),
 }
 
 /// Einstellungen, die in der Datenbank gespeichert werden.
@@ -225,9 +283,8 @@ struct Einstellungen {
     ausschluesse: Vec<PathBuf>,
     /// Dateien in diesen Ordnern werden bevorzugt behalten [F9].
     bevorzugt: Vec<PathBuf>,
-    /// Gewähltes Sprachmodell [F30]: None = noch nicht gewählt (Empfehlung),
-    /// Some("") = nur schnelle Erkennung, sonst Kennung des Modells.
-    ki_sprachmodell: Option<String>,
+    /// Darstellung: "hell", "dunkel" oder "system" [N20]
+    darstellung: String,
 }
 
 impl Default for Einstellungen {
@@ -241,7 +298,7 @@ impl Default for Einstellungen {
             quarantaene_orte: Vec::new(),
             ausschluesse: Vec::new(),
             bevorzugt: Vec::new(),
-            ki_sprachmodell: None,
+            darstellung: "hell".into(),
         }
     }
 }
@@ -268,6 +325,8 @@ pub struct App {
     ki_ordner: Vec<PathBuf>,
     /// Modelle im Modellordner (beim Öffnen der Ansichten gelesen).
     ki_modelle: Vec<ki::modelle::Modell>,
+    /// Vorschaubilder der Rückfrage
+    vorschau: Vorschaubilder,
 }
 
 fn fehlschlag_text(f: &Fehlschlag) -> String {
@@ -283,7 +342,6 @@ fn fehlschlag_text(f: &Fehlschlag) -> String {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::light());
         let (db_ort, datenbank) = match speicherort::aktuell() {
             Some((o, p)) => (o, Some(p)),
             None => (DbOrt::System, None),
@@ -304,6 +362,7 @@ impl App {
             wartend: None,
             ki_ordner: Vec::new(),
             ki_modelle: Vec::new(),
+            vorschau: Vorschaubilder::default(),
         };
         // Zuerst unterbrochene Dateiaktionen sauber abschließen [S8]
         if let Some(db) = &app.datenbank {
@@ -313,8 +372,21 @@ impl App {
             }
         }
         app.einstellungen_laden();
+        app.darstellung_anwenden(&cc.egui_ctx);
         app.letzten_durchlauf_laden();
         app
+    }
+
+    /// Nach der Analyse: offene Dateien nachfragen oder gleich zur Vorschau.
+    fn rueckfrage_oder_vorschau(&mut self, erg: Box<ki::KiErgebnis>, ausgenommen: HashSet<usize>) -> Zustand {
+        let gruppen = ki::gruppieren(&erg, &ausgenommen);
+        if gruppen.is_empty() {
+            self.vorschau.leeren();
+            let plan = ki::planen(&erg, self.einst.sort_aufnahmedatum);
+            return Zustand::Vorschau { plan: Box::new(plan), zurueck: Zurueck::Ki, bestaetigen: false };
+        }
+        let auswahl = vec![true; gruppen[0].dateien.len()];
+        Zustand::KiRueckfrage { erg, gruppen, auswahl, ausgenommen, zugeordnet: 0, uebertragen: 0 }
     }
 
     fn db(&self) -> Option<datenbank::Datenbank> {
@@ -340,7 +412,7 @@ impl App {
         e.quarantaene_orte = liste("quarantaene_orte");
         e.ausschluesse = liste("ausschluesse");
         e.bevorzugt = liste("bevorzugte_ordner");
-        e.ki_sprachmodell = lies("ki_sprachmodell");
+        e.darstellung = lies("darstellung").unwrap_or_else(|| "hell".into());
         self.einst = e;
     }
 
@@ -375,9 +447,7 @@ impl App {
                 self.meldung = Some((format!("Einstellungen konnten nicht gespeichert werden: {err}"), true));
             }
         }
-        if let Some(m) = &e.ki_sprachmodell {
-            let _ = db.einstellung_setzen("ki_sprachmodell", Some(m));
-        }
+        let _ = db.einstellung_setzen("darstellung", Some(&e.darstellung));
     }
 
     /// Modelle neu einlesen.
@@ -385,14 +455,13 @@ impl App {
         self.ki_modelle = ki::modelle::ordner().map(|o| ki::modelle::auflisten(&o)).unwrap_or_default();
     }
 
-    /// Das tatsächlich verwendete Sprachmodell: gewählt, sonst Empfehlung.
-    fn ki_sprachmodell(&self) -> Option<String> {
-        match &self.einst.ki_sprachmodell {
-            Some(m) if m.is_empty() => None,
-            Some(m) => Some(m.clone()),
-            None => ki::modelle::empfehlung(&self.ki_modelle, plattform::arbeitsspeicher().map(|r| r.0))
-                .map(|m| m.eintrag.id.clone()),
-        }
+    /// Darstellung anwenden [N20].
+    fn darstellung_anwenden(&self, ctx: &egui::Context) {
+        ctx.set_theme(match self.einst.darstellung.as_str() {
+            "dunkel" => egui::ThemePreference::Dark,
+            "system" => egui::ThemePreference::System,
+            _ => egui::ThemePreference::Light,
+        });
     }
 
     fn ki_starten(&mut self, ctx: &egui::Context) {
@@ -401,13 +470,12 @@ impl App {
             ordner: self.ki_ordner.clone(),
             datenbank: db,
             modellordner: None,
-            sprachmodell: self.ki_sprachmodell(),
             ausschluss_ordner: self.einst.ausschluesse.clone(),
             aufnahmedatum: self.einst.sort_aufnahmedatum,
         };
         self.meldung = None;
         let v = Self::hintergrund(ctx, move |abbruch, melde| match ki::themen_planen(&opt, abbruch, melde) {
-            Ok((p, _)) => Nachricht::KiPlanFertig(Box::new(p)),
+            Ok((_, erg)) => Nachricht::KiAnalyseFertig(Box::new(erg)),
             Err(f) => Nachricht::Fehlschlag(f),
         });
         self.zustand = Zustand::KiAnalyse(v);
@@ -538,6 +606,7 @@ impl App {
             _ => return,
         };
         let mut neu: Option<Zustand> = None;
+        let mut ki_fertig: Option<Box<ki::KiErgebnis>> = None;
         while let Ok(n) = vorgang.rx.try_recv() {
             match n {
                 Nachricht::Fortschritt(f) => vorgang.fortschritt(f),
@@ -551,9 +620,7 @@ impl App {
                     };
                     neu = Some(Zustand::Vorschau { plan: p, zurueck, bestaetigen: false })
                 }
-                Nachricht::KiPlanFertig(p) => {
-                    neu = Some(Zustand::Vorschau { plan: p, zurueck: Zurueck::Ki, bestaetigen: false })
-                }
+                Nachricht::KiAnalyseFertig(erg) => ki_fertig = Some(erg),
                 Nachricht::AusfuehrungFertig(b) => {
                     neu = Some(Zustand::Bericht { bericht: b, art: art.unwrap_or(LaufArt::Quarantaene) })
                 }
@@ -583,6 +650,9 @@ impl App {
                     });
                 }
             }
+        }
+        if let Some(erg) = ki_fertig {
+            neu = Some(self.rueckfrage_oder_vorschau(erg, HashSet::new()));
         }
         if let Some(z) = neu {
             let zur_startseite = matches!(z, Zustand::Bereit);
@@ -786,6 +856,72 @@ impl App {
                 self.zustand = Zustand::Ki;
             }
             Aktion::KiStarten => self.ki_starten(ctx),
+            Aktion::KiZuordnen(thema) => {
+                let Some(db) = self.datenbank.clone() else { return };
+                if let Zustand::KiRueckfrage { mut erg, gruppen, auswahl, ausgenommen, zugeordnet, uebertragen } =
+                    std::mem::replace(&mut self.zustand, Zustand::Bereit)
+                {
+                    let gewaehlt: Vec<usize> =
+                        gruppen[0].dateien.iter().zip(&auswahl).filter(|(_, a)| **a).map(|(i, _)| *i).collect();
+                    match ki::zuordnen(&db, &mut erg, &gewaehlt, thema) {
+                        Ok(n) => {
+                            self.meldung = (n > 0).then(|| {
+                                (
+                                    format!(
+                                        "{} weitere ähnliche Bilder wurden ebenfalls zugeordnet.",
+                                        format::zahl(n as u64)
+                                    ),
+                                    false,
+                                )
+                            });
+                            let z = self.rueckfrage_oder_vorschau(erg, ausgenommen);
+                            self.zustand = match z {
+                                Zustand::KiRueckfrage { erg, gruppen, auswahl, ausgenommen, .. } => {
+                                    Zustand::KiRueckfrage {
+                                        erg,
+                                        gruppen,
+                                        auswahl,
+                                        ausgenommen,
+                                        zugeordnet: zugeordnet + gewaehlt.len(),
+                                        uebertragen: uebertragen + n,
+                                    }
+                                }
+                                z => z,
+                            };
+                        }
+                        Err(f) => {
+                            self.meldung = Some((fehlschlag_text(&f), true));
+                            self.zustand =
+                                Zustand::KiRueckfrage { erg, gruppen, auswahl, ausgenommen, zugeordnet, uebertragen };
+                        }
+                    }
+                }
+            }
+            Aktion::KiUeberspringen => {
+                if let Zustand::KiRueckfrage { erg, gruppen, mut ausgenommen, zugeordnet, uebertragen, .. } =
+                    std::mem::replace(&mut self.zustand, Zustand::Bereit)
+                {
+                    ausgenommen.extend(gruppen[0].dateien.iter().copied());
+                    self.zustand = match self.rueckfrage_oder_vorschau(erg, ausgenommen) {
+                        Zustand::KiRueckfrage { erg, gruppen, auswahl, ausgenommen, .. } => {
+                            Zustand::KiRueckfrage { erg, gruppen, auswahl, ausgenommen, zugeordnet, uebertragen }
+                        }
+                        z => z,
+                    };
+                }
+            }
+            Aktion::KiZurVorschau => {
+                if let Zustand::KiRueckfrage { erg, .. } = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
+                    self.vorschau.leeren();
+                    let plan = ki::planen(&erg, self.einst.sort_aufnahmedatum);
+                    self.zustand = Zustand::Vorschau { plan: Box::new(plan), zurueck: Zurueck::Ki, bestaetigen: false };
+                }
+            }
+            Aktion::Darstellung(d) => {
+                self.einst.darstellung = d.into();
+                self.einstellungen_speichern();
+                self.darstellung_anwenden(ctx);
+            }
             Aktion::KiVergessen => {
                 if let Some(db) = self.db() {
                     match db.ki_vergessen() {
@@ -824,7 +960,7 @@ impl App {
     fn ansicht_bereit(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Aktion {
         if let Some((wann, quellen)) = self.unterbrochen.clone() {
             let mut fortsetzen = false;
-            egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 248, 225)).show(ui, |ui| {
+            egui::Frame::group(ui.style()).fill(warn_flaeche()).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new(format!("Die letzte Suche vom {wann} wurde nicht beendet.")).strong());
                 ui.label("Bereits geprüfte Dateien sind gespeichert und müssen nicht erneut gelesen werden.");
@@ -858,7 +994,7 @@ impl App {
                 "rueckgaengig" => "Zurückholen",
                 _ => "Sortieren",
             };
-            egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 248, 225)).show(ui, |ui| {
+            egui::Frame::group(ui.style()).fill(warn_flaeche()).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(
                     RichText::new(format!(
@@ -1089,10 +1225,10 @@ impl App {
             ui.label(format::zahl(e.duplikat_dateien()));
             ui.end_row();
             ui.label("Möglicher Platzgewinn:");
-            ui.label(RichText::new(format::groesse(e.platzgewinn_gesamt())).strong().color(GRUEN));
+            ui.label(RichText::new(format::groesse(e.platzgewinn_gesamt())).strong().color(gruen()));
             ui.label("Probleme:");
             let n = e.fehler.len() as u64;
-            ui.label(RichText::new(format::zahl(n)).color(if n > 0 { ORANGE } else { Color32::GRAY }));
+            ui.label(RichText::new(format::zahl(n)).color(if n > 0 { orange() } else { Color32::GRAY }));
             ui.end_row();
             ui.label("Tatsächlich gelesen:");
             ui.label(format::groesse(e.bytes_gelesen));
@@ -1205,9 +1341,9 @@ impl App {
                                         let (text, farbe) = if !*aktiv {
                                             ("–", Color32::GRAY)
                                         } else if *behalten == xi {
-                                            ("behalten", GRUEN)
+                                            ("behalten", gruen())
                                         } else {
-                                            ("Quarantäne", ORANGE)
+                                            ("Quarantäne", orange())
                                         };
                                         ui.add_sized([95.0, 18.0], egui::Label::new(RichText::new(text).color(farbe)));
                                         ui.label(
@@ -1292,7 +1428,7 @@ impl App {
             ),
         };
         ui.heading(titel);
-        ui.label(RichText::new("Trockenlauf – es wurde noch nichts verändert.").strong().color(GRUEN));
+        ui.label(RichText::new("Trockenlauf – es wurde noch nichts verändert.").strong().color(gruen()));
         ui.add_space(6.0);
         egui::Grid::new("plan").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
             ui.label("Dateien:");
@@ -1305,7 +1441,7 @@ impl App {
             ui.label(RichText::new(format::zahl(plan.hinweise.len() as u64)).color(if plan.hinweise.is_empty() {
                 Color32::GRAY
             } else {
-                ORANGE
+                orange()
             }));
             ui.end_row();
             if plan.art == LaufArt::Themen {
@@ -1356,10 +1492,10 @@ impl App {
             );
         }
         if !plan.warnungen.is_empty() {
-            egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 248, 225)).show(ui, |ui| {
+            egui::Frame::group(ui.style()).fill(warn_flaeche()).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 for w in &plan.warnungen {
-                    ui.label(RichText::new(w).color(ORANGE));
+                    ui.label(RichText::new(w).color(orange()));
                 }
             });
         }
@@ -1472,14 +1608,14 @@ impl App {
             ui.label(
                 RichText::new(format!("{} Dateien ({})", format::zahl(b.erfolgreich), format::groesse(b.bytes)))
                     .strong()
-                    .color(GRUEN),
+                    .color(gruen()),
             );
             ui.end_row();
             ui.label("Fehler:");
             ui.label(RichText::new(format::zahl(b.fehler.len() as u64)).color(if b.fehler.is_empty() {
                 Color32::GRAY
             } else {
-                ORANGE
+                orange()
             }));
             ui.end_row();
             if b.nicht_ausgefuehrt > 0 {
@@ -1505,13 +1641,13 @@ impl App {
                     "Angehalten: {} ist nicht mehr erreichbar (Laufwerk getrennt?). Nach dem Anschließen auf der Startseite „Fortsetzen“.",
                     p.display()
                 ))
-                .color(ORANGE),
+                .color(orange()),
             );
         }
         ui.add_space(8.0);
         // Nach dem normalen Sortieren: Rückfrage KI [F24]
         if art == LaufArt::Sortieren && b.erfolgreich > 0 && b.laufwerk_getrennt.is_none() {
-            egui::Frame::group(ui.style()).fill(Color32::from_rgb(232, 244, 253)).show(ui, |ui| {
+            egui::Frame::group(ui.style()).fill(info_flaeche()).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new("Sollen die sortierten Dateien zusätzlich mit der KI nach Themen geordnet werden?").strong());
                 ui.label("Erkannt werden Screenshots, eigene Fotos, Rechnungen und Verträge (deutsch und englisch). Unklare Dateien bleiben, wo sie sind. Vor dem Verschieben gibt es eine Vorschau.");
@@ -1595,7 +1731,7 @@ impl App {
                         if ui.button("Zurückholen …").clicked() {
                             aktion = Aktion::Zurueckholen(vec![q.pfad.clone()]);
                         }
-                        if ui.button(RichText::new("Endgültig löschen …").color(ROT)).clicked() {
+                        if ui.button(RichText::new("Endgültig löschen …").color(rot())).clicked() {
                             *loeschen = Some(i);
                         }
                     });
@@ -1609,7 +1745,7 @@ impl App {
             };
             let antwort = egui::Modal::new(egui::Id::unique("leeren")).show(ctx, |ui| {
                 ui.set_width(440.0);
-                ui.heading(RichText::new("Endgültig löschen?").color(ROT));
+                ui.heading(RichText::new("Endgültig löschen?").color(rot()));
                 ui.label(format!(
                     "{} Dateien ({}) in {} werden ENDGÜLTIG gelöscht.",
                     format::zahl(q.dateien.len() as u64),
@@ -1623,7 +1759,7 @@ impl App {
                     if ui.button("Abbrechen").clicked() {
                         r = Some(false);
                     }
-                    if ui.button(RichText::new("Endgültig löschen").color(ROT).strong()).clicked() {
+                    if ui.button(RichText::new("Endgültig löschen").color(rot()).strong()).clicked() {
                         r = Some(true);
                     }
                 });
@@ -1661,7 +1797,9 @@ impl App {
             ui.set_min_width(ui.available_width());
             if self.quellen.is_empty() {
                 ui.label(
-                    RichText::new("Kein Ordner gewählt – bitte auf der Startseite hinzufügen.").italics().color(ORANGE),
+                    RichText::new("Kein Ordner gewählt – bitte auf der Startseite hinzufügen.")
+                        .italics()
+                        .color(orange()),
                 );
             }
             for q in &self.quellen {
@@ -1737,83 +1875,200 @@ impl App {
         aktion
     }
 
-    /// Auswahl des Sprachmodells [F30]. Liefert true bei Änderung.
-    fn ki_modellwahl(&mut self, ui: &mut egui::Ui) -> bool {
-        let ram = plattform::arbeitsspeicher();
-        let empfohlen = ki::modelle::empfehlung(&self.ki_modelle, ram.map(|r| r.0)).map(|m| m.eintrag.id.clone());
-        let aktiv = self.ki_sprachmodell();
-        let gb = |b: u64| format!("{:.1} GB", b as f64 / (1024.0 * 1024.0 * 1024.0)).replace('.', ",");
-        let mut geaendert = false;
-        if let Some((gesamt, _)) = ram {
+    /// Welche KI-Modelle vorhanden sind.
+    fn ki_status(&self, ui: &mut egui::Ui) {
+        let zeile = |ui: &mut egui::Ui, da: bool, name: &str, fehlt: &str| {
+            if da {
+                ui.label(RichText::new(format!("{name}: vorhanden")).small().color(gruen()));
+            } else {
+                ui.label(RichText::new(format!("{name}: fehlt – {fehlt}")).small().color(orange()));
+            }
+        };
+        zeile(
+            ui,
+            ki::modelle::bildmodell(&self.ki_modelle).is_some(),
+            "Bildmodell",
+            "Fotos werden nur nach Kamera-Daten und Namen eingeordnet",
+        );
+        zeile(
+            ui,
+            ki::modelle::texterkennung(&self.ki_modelle).is_some(),
+            "Texterkennung",
+            "Fotos und Scans von Dokumenten bleiben unklar",
+        );
+        if self.ki_modelle.is_empty() {
             ui.label(
-                RichText::new(format!("Arbeitsspeicher dieses Computers: {}", gb(gesamt))).small().color(Color32::GRAY),
+                RichText::new(format!(
+                    "Erwartet im Ordner „modelle“ neben dem Programm{}.",
+                    ki::modelle::ordner().map(|p| format!(" ({})", p.display())).unwrap_or_default()
+                ))
+                .small()
+                .color(Color32::GRAY),
             );
         }
-        let text = format!(
-            "Nur schnelle Erkennung, ohne Sprachmodell{}",
-            if empfohlen.is_none() { " (empfohlen)" } else { "" }
-        );
-        if ui
-            .radio(aktiv.is_none(), text)
-            .on_hover_text("Kamera-Daten, Dateinamen, Stichwörter und das kleine Bildmodell. Schnell; unsichere Dateien bleiben liegen.")
-            .clicked()
-        {
-            self.einst.ki_sprachmodell = Some(String::new());
-            geaendert = true;
-        }
-        let modelle: Vec<ki::modelle::Modell> =
-            ki::modelle::sprachmodelle(&self.ki_modelle).into_iter().cloned().collect();
-        for m in &modelle {
-            let e = &m.eintrag;
-            let mut text = e.name.clone();
-            if !e.tempo.is_empty() {
-                text += &format!(" – {}", e.tempo);
-            }
-            if e.ram_mb > 0 {
-                text += &format!(", braucht etwa {} Arbeitsspeicher", gb(e.ram_mb * 1024 * 1024));
-            }
-            if empfohlen.as_deref() == Some(e.id.as_str()) {
-                text += " (empfohlen)";
-            }
-            if !m.vorhanden {
-                text += " – Dateien fehlen";
-            }
-            ui.horizontal(|ui| {
-                let r =
-                    ui.add_enabled(m.vorhanden, egui::RadioButton::new(aktiv.as_deref() == Some(e.id.as_str()), text));
-                let r = if e.beschreibung.is_empty() { r } else { r.on_hover_text(&e.beschreibung) };
-                if r.clicked() {
-                    self.einst.ki_sprachmodell = Some(e.id.clone());
-                    geaendert = true;
+    }
+
+    /// Rückfrage: Gruppe ähnlicher Bilder, Auswahl, Thema [F34].
+    fn ansicht_rueckfrage(&mut self, ui: &mut egui::Ui) -> Aktion {
+        let mut aktion = Aktion::Nichts;
+        let App { zustand, vorschau, .. } = self;
+        let Zustand::KiRueckfrage { erg, gruppen, auswahl, zugeordnet, uebertragen, .. } = zustand else {
+            return aktion;
+        };
+        let gruppe = &gruppen[0];
+        let offen: usize = gruppen.iter().map(|g| g.dateien.len()).sum();
+        ui.horizontal(|ui| {
+            ui.heading("Um was handelt es sich?");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Fertig – zur Vorschau").on_hover_text("Offene Dateien bleiben liegen.").clicked() {
+                    aktion = Aktion::KiZurVorschau;
                 }
             });
-        }
-        match ki::modelle::ordner() {
-            Some(o) if !self.ki_modelle.is_empty() => {
-                ui.label(RichText::new(format!("Modellordner: {}", o.display())).small().color(Color32::GRAY));
-            }
-            o => {
-                ui.label(
-                    RichText::new(format!(
-                        "Keine Modelle gefunden. Erwartet im Ordner „modelle“ neben dem Programm{}. Ohne Modelle arbeitet die Erkennung nur mit Kamera-Daten, Namen und Stichwörtern.",
-                        o.map(|p| format!(" ({})", p.display())).unwrap_or_default()
-                    ))
-                    .small()
-                    .color(ORANGE),
-                );
-            }
-        }
-        if ki::modelle::bildmodell(&self.ki_modelle).is_none() && !self.ki_modelle.is_empty() {
+        });
+        let n = gruppe.dateien.len();
+        let art = match (gruppe.art, n) {
+            (ki::GruppenArt::Aehnlich, _) => format!("{n} ähnliche Bilder"),
+            (ki::GruppenArt::Einzeln, 1) => "1 Bild".to_string(),
+            (ki::GruppenArt::Einzeln, _) => format!("{n} einzelne Bilder"),
+            (ki::GruppenArt::Dokumente, 1) => "1 Dokument".to_string(),
+            (ki::GruppenArt::Dokumente, _) => format!("{n} Dokumente"),
+        };
+        ui.label(format!(
+            "Die KI ist sich bei diesen Dateien nicht sicher: {art}. Noch offen insgesamt: {} in {} Gruppen.",
+            format::zahl(offen as u64),
+            gruppen.len()
+        ));
+        if *zugeordnet + *uebertragen > 0 {
             ui.label(
-                RichText::new("Das Bildmodell fehlt – Fotos werden nur nach Kamera-Daten und Namen eingeordnet.")
-                    .small()
-                    .color(ORANGE),
+                RichText::new(format!(
+                    "Bisher von dir zugeordnet: {}, automatisch übertragen auf ähnliche: {}.",
+                    format::zahl(*zugeordnet as u64),
+                    format::zahl(*uebertragen as u64)
+                ))
+                .small()
+                .color(Color32::GRAY),
             );
         }
-        if !plattform::prozessor_ki_tauglich() {
-            ui.label(RichText::new("Dieser Prozessor ist für das Sprachmodell zu alt (AVX2 fehlt) – es wird nur die schnelle Erkennung genutzt.").small().color(ORANGE));
+        ui.label(
+            RichText::new(if gruppe.art == ki::GruppenArt::Dokumente {
+                "Häkchen setzen oder entfernen. Abgewählte bleiben offen und kommen später noch einmal."
+            } else {
+                "Bilder anklicken, um sie ab- oder wieder anzuwählen. Abgewählte bleiben offen und kommen später noch einmal."
+            })
+                .small()
+                .color(Color32::GRAY),
+        );
+        let gewaehlt = auswahl.iter().filter(|a| **a).count();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Alle anwählen").clicked() {
+                auswahl.iter_mut().for_each(|a| *a = true);
+            }
+            if ui.button("Keine").clicked() {
+                auswahl.iter_mut().for_each(|a| *a = false);
+            }
+            ui.separator();
+            ui.label(format!("{gewaehlt} gewählt:"));
+            for thema in ki::thema::ALLE {
+                if ui.add_enabled(gewaehlt > 0, egui::Button::new(RichText::new(thema.name()).strong())).clicked() {
+                    aktion = Aktion::KiZuordnen(thema);
+                }
+            }
+            if ui
+                .add_enabled(gewaehlt > 0, egui::Button::new("Nichts davon (bleibt liegen)"))
+                .on_hover_text("Wird gemerkt und nicht erneut gefragt.")
+                .clicked()
+            {
+                aktion = Aktion::KiZuordnen(ki::Thema::Unklar);
+            }
+            ui.separator();
+            if ui.button("Gruppe überspringen").on_hover_text("Diese Dateien bleiben diesmal liegen.").clicked() {
+                aktion = Aktion::KiUeberspringen;
+            }
+        });
+        ui.separator();
+
+        let ctx = ui.ctx().clone();
+        vorschau.abholen(&ctx);
+        if gruppe.art == ki::GruppenArt::Dokumente {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for (k, &i) in gruppe.dateien.iter().enumerate() {
+                    let d = &erg.dateien[i];
+                    ui.horizontal(|ui| {
+                        ui.checkbox(
+                            &mut auswahl[k],
+                            d.pfad.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
+                        );
+                        ui.label(RichText::new(&d.befund.grund).small().color(Color32::GRAY))
+                            .on_hover_text(d.pfad.display().to_string());
+                    });
+                }
+            });
+            return aktion;
         }
-        geaendert
+        const KACHEL: f32 = 160.0;
+        let pfade: Vec<PathBuf> = gruppe.dateien.iter().map(|&i| erg.dateien[i].pfad.clone()).collect();
+        vorschau.anfordern(&ctx, &pfade);
+        let auswahl_farbe = ui.visuals().selection.stroke.color;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                for (k, p) in pfade.iter().enumerate() {
+                    let an = auswahl[k];
+                    let (rect, antwort) =
+                        ui.allocate_exact_size(egui::vec2(KACHEL + 8.0, KACHEL + 8.0), egui::Sense::click());
+                    let maler = ui.painter_at(rect);
+                    let innen = rect.shrink(4.0);
+                    match vorschau.textur(p) {
+                        Some(t) => {
+                            let g = t.resolution_vec2();
+                            let f = (KACHEL / g.x.max(g.y)).min(1.0);
+                            let r = egui::Rect::from_center_size(innen.center(), g * f);
+                            let ton = if an { Color32::WHITE } else { Color32::from_white_alpha(70) };
+                            maler.image(
+                                t.id(),
+                                r,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                ton,
+                            );
+                        }
+                        None => {
+                            maler.rect_filled(innen, 4.0, ui.visuals().faint_bg_color);
+                            maler.text(
+                                innen.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "lädt …",
+                                egui::FontId::proportional(12.0),
+                                Color32::GRAY,
+                            );
+                        }
+                    }
+                    if an {
+                        maler.rect_stroke(
+                            rect.shrink(1.0),
+                            6.0,
+                            egui::Stroke::new(3.0, auswahl_farbe),
+                            egui::StrokeKind::Inside,
+                        );
+                        maler.circle_filled(rect.right_top() + egui::vec2(-16.0, 16.0), 10.0, auswahl_farbe);
+                        // Haken als zwei Linien (die Standardschrift kennt kein Hakenzeichen)
+                        let m = rect.right_top() + egui::vec2(-16.0, 16.0);
+                        let st = egui::Stroke::new(2.0, Color32::WHITE);
+                        maler.line_segment([m + egui::vec2(-5.0, 0.0), m + egui::vec2(-1.5, 4.0)], st);
+                        maler.line_segment([m + egui::vec2(-1.5, 4.0), m + egui::vec2(5.0, -4.0)], st);
+                    }
+                    let d = &erg.dateien[gruppe.dateien[k]];
+                    let antwort = antwort.on_hover_text(format!(
+                        "{}\n{}",
+                        p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
+                        d.befund.grund
+                    ));
+                    if antwort.clicked() {
+                        auswahl[k] = !auswahl[k];
+                    }
+                }
+            });
+        });
+        aktion
     }
 
     fn ansicht_ki(&mut self, ui: &mut egui::Ui) -> Aktion {
@@ -1835,14 +2090,14 @@ impl App {
         ] {
             ui.label(format!("  •  {name}  ->  {wohin}"));
         }
-        ui.label(RichText::new("Unklare Dateien bleiben, wo sie sind. HEIC- und RAW-Fotos werden übersprungen. Verschoben wird erst nach der Vorschau und deiner Bestätigung.").small().color(Color32::GRAY));
+        ui.label(RichText::new("Was die KI nicht sicher erkennt, zeigt sie dir danach in Gruppen ähnlicher Bilder – du sagst, um was es sich handelt, und die KI merkt es sich. Unklare Dateien bleiben sonst, wo sie sind. HEIC- und RAW-Fotos werden übersprungen. Verschoben wird erst nach der Vorschau und deiner Bestätigung.").small().color(Color32::GRAY));
         ui.add_space(8.0);
         ui.label(RichText::new("Ordner").strong());
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let mut weg = None;
             if self.ki_ordner.is_empty() {
-                ui.label(RichText::new("Kein Ordner gewählt.").italics().color(ORANGE));
+                ui.label(RichText::new("Kein Ordner gewählt.").italics().color(orange()));
             }
             for (i, p) in self.ki_ordner.iter().enumerate() {
                 ui.horizontal(|ui| {
@@ -1869,10 +2124,8 @@ impl App {
                 .color(Color32::GRAY),
         );
         ui.add_space(8.0);
-        ui.label(RichText::new("Gründlichkeit").strong());
-        if self.ki_modellwahl(ui) {
-            self.einstellungen_speichern();
-        }
+        ui.label(RichText::new("KI-Modelle").strong());
+        self.ki_status(ui);
         ui.add_space(12.0);
         let knopf = egui::Button::new(RichText::new("Analysieren und Vorschau erstellen").size(16.0))
             .min_size(egui::vec2(260.0, 34.0));
@@ -1917,7 +2170,7 @@ impl App {
                             .strong(),
                         );
                         if l.fehler > 0 {
-                            ui.label(RichText::new(format!("{} Fehler", l.fehler)).color(ORANGE));
+                            ui.label(RichText::new(format!("{} Fehler", l.fehler)).color(orange()));
                         }
                         if ui.button("Rückgängig machen …").clicked() {
                             aktion = Aktion::Rueckgaengig(l.id);
@@ -2026,14 +2279,21 @@ impl App {
             self.einstellungen_speichern();
         }
 
-        ui.label(RichText::new("KI: Sprachmodell für unsichere Fälle").strong());
-        ui.label(RichText::new("Wird nur bei „Themen mit KI“ benutzt. Größere Modelle erkennen mehr, brauchen aber mehr Zeit und Arbeitsspeicher. Es ist immer nur ein Modell geladen.").small().color(Color32::GRAY));
-        if self.ki_modellwahl(ui) {
-            self.einstellungen_speichern();
-        }
+        ui.label(RichText::new("Darstellung").strong());
+        ui.horizontal(|ui| {
+            for (wert, text) in [("hell", "Hell"), ("dunkel", "Dunkel"), ("system", "Wie das System")] {
+                if ui.radio(self.einst.darstellung == wert, text).clicked() {
+                    aktion = Aktion::Darstellung(wert);
+                }
+            }
+        });
+        ui.add_space(10.0);
+
+        ui.label(RichText::new("KI (Themen mit KI)").strong());
+        self.ki_status(ui);
         if ui
-            .button("Gespeicherte KI-Ergebnisse vergessen")
-            .on_hover_text("Beim nächsten Mal werden alle Dateien neu geprüft (z. B. nach einem Modellwechsel).")
+            .button("Gespeicherte KI-Ergebnisse und gelernte Beispiele vergessen")
+            .on_hover_text("Beim nächsten Mal werden alle Dateien neu geprüft und die Rückfrage beginnt von vorn.")
             .clicked()
         {
             aktion = Aktion::KiVergessen;
@@ -2090,7 +2350,7 @@ fn fehlerliste(ui: &mut egui::Ui, fehler: &[Fehler], leer: &str) {
         |ui, bereich| {
             for f in &fehler[bereich] {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&f.meldung).color(ORANGE));
+                    ui.label(RichText::new(&f.meldung).color(orange()));
                     ui.label(f.pfad.display().to_string());
                 });
             }
@@ -2115,6 +2375,7 @@ fn speichern(e: &Ergebnis, art: &str) -> Option<(String, bool)> {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        DUNKEL.store(ui.visuals().dark_mode, std::sync::atomic::Ordering::Relaxed);
         let ctx = ui.ctx().clone();
         self.nachrichten_abholen();
 
@@ -2127,7 +2388,7 @@ impl eframe::App for App {
 
         egui::Panel::bottom("status").show(ui, |ui| match &self.meldung {
             Some((t, true)) => {
-                ui.label(RichText::new(t).color(ROT));
+                ui.label(RichText::new(t).color(rot()));
             }
             Some((t, false)) => {
                 ui.label(t);
@@ -2163,6 +2424,13 @@ impl eframe::App for App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.ansicht_ki(ui))
                     .inner,
+                Zustand::KiRueckfrage { .. } => {
+                    // diese Ansicht arbeitet direkt auf self.zustand
+                    std::mem::swap(&mut self.zustand, &mut zustand);
+                    let a = self.ansicht_rueckfrage(ui);
+                    std::mem::swap(&mut self.zustand, &mut zustand);
+                    a
+                }
                 Zustand::KiAnalyse(v) => {
                     Self::ansicht_vorgang(
                         ui,
@@ -2223,5 +2491,75 @@ impl eframe::App for App {
                 self.absturz_meldungen.clear();
             }
         }
+    }
+}
+
+/// Pfad und Vorschaubild (Breite, Höhe, RGBA) – None, wenn nicht lesbar.
+type VorschauErgebnis = (PathBuf, Option<(u32, u32, Vec<u8>)>);
+
+/// Vorschaubilder für die Rückfrage, im Hintergrund geladen [F34].
+#[derive(Default)]
+struct Vorschaubilder {
+    texturen: HashMap<PathBuf, egui::TextureHandle>,
+    angefragt: HashSet<PathBuf>,
+    auftrag: Option<Sender<PathBuf>>,
+    ergebnisse: Option<Receiver<VorschauErgebnis>>,
+}
+
+impl Vorschaubilder {
+    const GROESSE: u32 = 160;
+    /// So viele Vorschaubilder bleiben höchstens im Speicher.
+    const MAX: usize = 400;
+
+    fn anfordern(&mut self, ctx: &egui::Context, pfade: &[PathBuf]) {
+        if self.auftrag.is_none() {
+            let (tx, rx) = mpsc::channel::<PathBuf>();
+            let (tx2, rx2) = mpsc::channel();
+            let ctx = ctx.clone();
+            thread::spawn(move || {
+                while let Ok(p) = rx.recv() {
+                    let b = ki::bild::vorschaubild(&p, Self::GROESSE);
+                    if tx2.send((p, b)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+            self.auftrag = Some(tx);
+            self.ergebnisse = Some(rx2);
+        }
+        if self.texturen.len() > Self::MAX {
+            // nur die aktuell gezeigten behalten
+            let jetzt: HashSet<&PathBuf> = pfade.iter().collect();
+            self.texturen.retain(|p, _| jetzt.contains(p));
+            self.angefragt.retain(|p| jetzt.contains(p));
+        }
+        for p in pfade {
+            if self.angefragt.insert(p.clone()) {
+                if let Some(tx) = &self.auftrag {
+                    let _ = tx.send(p.clone());
+                }
+            }
+        }
+    }
+
+    fn abholen(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.ergebnisse else { return };
+        while let Ok((p, b)) = rx.try_recv() {
+            if let Some((w, h, rgba)) = b {
+                let bild = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                let t = ctx.load_texture(p.to_string_lossy(), bild, egui::TextureOptions::LINEAR);
+                self.texturen.insert(p, t);
+            }
+        }
+    }
+
+    fn textur(&self, p: &PathBuf) -> Option<&egui::TextureHandle> {
+        self.texturen.get(p)
+    }
+
+    fn leeren(&mut self) {
+        self.texturen.clear();
+        self.angefragt.clear();
     }
 }

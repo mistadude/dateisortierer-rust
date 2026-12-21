@@ -1,7 +1,8 @@
 # Baut und testet den Dateisortierer automatisch für Windows und Linux.
 # - Bei jedem Hochladen (push): Tests + fertige Programme als "Artifacts"
-# - Job "modelle": lädt die KI-Modelle (zwischengespeichert), testet die
-#   KI damit und legt die Modelle als ZIP-Dateien ab (Ordner "modelle").
+# - Job "modelle": lädt die KI-Modelle (Bildmodell + Texterkennung,
+#   zwischengespeichert), testet die KI damit und legt den Ordner "modelle"
+#   als ZIP-Datei ab.
 # - Bei einem Release (auf GitHub: "Releases" -> "Draft a new release",
 #   Tag z. B. v0.1.0): ZIP (Windows), tar.gz (Linux) und die Modell-ZIPs
 #   werden automatisch an das Release angehängt.
@@ -38,14 +39,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
-      # KI-Bibliothek (llama.cpp) für Prozessoren mit AVX2 übersetzen; das
-      # Programm selbst läuft auch ohne, prüft das vor dem Laden.
-      GGML_AVX: "ON"
-      GGML_AVX2: "ON"
-      GGML_FMA: "ON"
-      GGML_F16C: "ON"
-      GGML_BMI2: "ON"
-      GGML_SSE42: "ON"
     steps:
       - uses: actions/checkout@v4
 
@@ -64,10 +57,6 @@ jobs:
         shell: bash
         run: |
           echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
-          echo "LLAMA_STATIC_CRT=1" >> "$GITHUB_ENV"
-          # KI-Bibliothek (CMake) ebenfalls mit fest eingebundener C-Laufzeit
-          echo "CMAKE_POLICY_DEFAULT_CMP0091=NEW" >> "$GITHUB_ENV"
-          echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >> "$GITHUB_ENV"
 
       - name: Tests
         run: cargo test --workspace
@@ -83,7 +72,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: modelle
-          key: ki-modelle-v1  # bei Änderung von modelle_holen.py hochzählen
+          key: ki-modelle-v2  # bei Änderung von modelle_holen.py hochzählen
           enableCrossOsArchive: true
 
       - name: KI mit echten Modellen testen (Windows)
@@ -128,12 +117,6 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       CARGO_TERM_COLOR: always
-      GGML_AVX: "ON"
-      GGML_AVX2: "ON"
-      GGML_FMA: "ON"
-      GGML_F16C: "ON"
-      GGML_BMI2: "ON"
-      GGML_SSE42: "ON"
     steps:
       - uses: actions/checkout@v4
 
@@ -149,10 +132,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: modelle
-          key: ki-modelle-v1  # bei Änderung von modelle_holen.py hochzählen
+          key: ki-modelle-v2  # bei Änderung von modelle_holen.py hochzählen
           enableCrossOsArchive: true
 
-      - name: Modelle laden (Hugging Face)
+      - name: Modelle laden (Hugging Face, ocrs)
         run: |
           pip install --quiet safetensors numpy blake3
           python3 werkzeuge/ki/modelle_holen.py modelle
@@ -175,10 +158,8 @@ jobs:
         if: always()
         run: |
           mkdir -p paket && cd paket && ln -sfn ../modelle modelle
-          zip -q -r -0 ../Dateisortierer-modelle-bild.zip modelle/modelle.json modelle/LIZENZEN.txt modelle/siglip2-base
-          zip -q -r -0 ../Dateisortierer-modelle-schnell.zip modelle/modelle.json modelle/LIZENZEN.txt modelle/qwen3.5-0.8b
-          zip -q -r -0 ../Dateisortierer-modelle-gruendlich.zip modelle/modelle.json modelle/LIZENZEN.txt modelle/qwen3.5-2b
-          cd .. && ls -la Dateisortierer-modelle-*.zip
+          zip -q -r -0 ../Dateisortierer-modelle.zip modelle/modelle.json modelle/LIZENZEN.txt modelle/siglip2-base modelle/ocrs
+          cd .. && ls -la Dateisortierer-modelle.zip
 
       - name: Testprotokoll ablegen
         if: always()
@@ -192,7 +173,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Dateisortierer-modelle
-          path: Dateisortierer-modelle-*.zip
+          path: Dateisortierer-modelle.zip
           compression-level: 0
           retention-days: 30
 
@@ -200,4 +181,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: Dateisortierer-modelle-*.zip
+          files: Dateisortierer-modelle.zip

@@ -1,17 +1,18 @@
-//! Ablauf der KI-Analyse und Plan der Themen-Sortierung [F24-F28].
+//! Ablauf der KI-Analyse und Plan der Themen-Sortierung [F24-F28, F34, F35].
 //!
 //! 1. Dateien sammeln (Fotos und Dokumente; HEIC/RAW übersprungen, E2).
-//! 2. Gespeicherte Ergebnisse wiederverwenden [F26].
-//! 3. Stufe 1: Regeln (Kamera-Daten, Namen, Stichwörter DE/EN).
-//! 4. Stufe 2: Bildmodell für alle Bilder.
-//! 5. Stufe 3: Sprachmodell nur für unsichere Fälle (falls gewählt).
+//! 2. Gespeicherte Ergebnisse und Entscheidungen wiederverwenden [F26].
+//! 3. Regeln: Kamera-Daten, Namen, Stichwörter DE/EN im Dokumenttext.
+//! 4. Bildmodell für alle Bilder (Art des Bildes + Bildmerkmale).
+//! 5. Texterkennung für Dokument-Fotos und eingescannte PDFs.
+//! 6. Gelernte Beispiele des Nutzers auf ähnliche Bilder übertragen.
+//! 7. Was unklar bleibt, kommt in die Rückfrage (Gruppen ähnlicher Bilder
+//!    mit Vorschaubildern) – oder bleibt liegen.
 //!
-//! Es ist immer nur EIN Modell geladen. Jedes Ergebnis wird sofort
-//! gespeichert – nach einem Abbruch geht es dort weiter.
-//!
-//! Danach entsteht ein Plan (Vorschau); verschoben wird erst nach
-//! Bestätigung [F25]. Unklare Dateien bleiben, wo sie sind.
+//! Jedes Ergebnis wird sofort gespeichert. Danach entsteht ein Plan
+//! (Vorschau); verschoben wird erst nach Bestätigung [F25].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -23,10 +24,23 @@ use walkdir::WalkDir;
 
 use crate::bild::{self, Bildmodell, Urteil};
 use crate::modelle::{self, Modell};
+use crate::ocr::Texterkennung;
 use crate::regeln::{self, Art, Bildmerkmale, DokumentRegel};
-use crate::sprache::Sprachmodell;
 use crate::text;
 use crate::thema::{Befund, Thema, ALLE, SCHWELLE};
+
+/// Ab dieser Ähnlichkeit gilt eine Zuordnung des Nutzers auch für ein
+/// anderes Bild (Bildmerkmale, −1 … 1). Wird mit dem Testsatz abgestimmt.
+pub const AEHNLICH: f32 = 0.85;
+/// Ab dieser Ähnlichkeit kommen Bilder in der Rückfrage in eine Gruppe.
+pub const GRUPPE: f32 = 0.80;
+/// Höchstzahl Dateien je Gruppe in der Rückfrage.
+pub const GRUPPE_MAX: usize = 60;
+
+/// Kennung für Entscheidungen des Nutzers in der Datenbank.
+pub const NUTZER: &str = "nutzer";
+/// Kennung für Ergebnisse, die aus Beispielen des Nutzers übertragen wurden.
+pub const BEISPIEL: &str = "beispiel";
 
 #[derive(Debug, Clone)]
 pub struct KiOptionen {
@@ -35,8 +49,6 @@ pub struct KiOptionen {
     pub datenbank: PathBuf,
     /// Modellordner (None: Standard).
     pub modellordner: Option<PathBuf>,
-    /// Kennung des gewählten Sprachmodells; None = nur schnelle Erkennung.
-    pub sprachmodell: Option<String>,
     pub ausschluss_ordner: Vec<PathBuf>,
     /// Fotos nach Aufnahmedatum einordnen (wie beim Sortieren).
     pub aufnahmedatum: bool,
@@ -50,6 +62,16 @@ pub struct DateiBefund {
     pub groesse: u64,
     pub mtime_ns: i64,
     pub befund: Befund,
+    /// Bildmerkmale (normiert) – für Gruppen und Übertragung [F34]
+    pub merkmal: Option<Vec<f32>>,
+    /// In der Rückfrage anbieten?
+    pub fragen: bool,
+}
+
+impl DateiBefund {
+    pub fn ist_bild(&self) -> bool {
+        regeln::art(&self.pfad) == Art::Bild
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -60,6 +82,8 @@ pub struct KiErgebnis {
     pub uebersprungen: u64,
     /// Aus der Datenbank übernommen [F26]
     pub wiederverwendet: u64,
+    /// Durch gelernte Beispiele eingeordnet
+    pub uebertragen: u64,
     /// Hinweise zu Modellen (nicht gefunden, beschädigt …)
     pub warnungen: Vec<String>,
 }
@@ -72,40 +96,8 @@ struct Kandidat {
     mtime_ns: i64,
 }
 
-enum Offen {
-    /// Bild: wartet auf Bildmodell
-    Bild(Bildmerkmale),
-    /// wartet auf Sprachmodell; Befund gilt, falls keins da ist
-    Sprache { ersatz: Befund, text: Option<String> },
-}
-
 fn name_bytes(p: &Path) -> Vec<u8> {
     p.file_name().map(|n| n.to_string_lossy().as_bytes().to_vec()).unwrap_or_default()
-}
-
-/// Kennung für Entscheidungen des Nutzers in der Datenbank.
-pub const NUTZER: &str = "nutzer";
-
-/// Vom Nutzer in der Vorschau weggelassene Dateien merken: Sie werden
-/// künftig nicht erneut vorgeschlagen [F26].
-pub fn ablehnen(datenbank: &Path, pfade: &[PathBuf]) -> Result<(), Fehlschlag> {
-    let db = datenbank::Datenbank::oeffnen(datenbank)?;
-    for p in pfade {
-        let Ok(meta) = std::fs::metadata(p) else { continue };
-        db.ki_speichern(
-            &name_bytes(p),
-            meta.len(),
-            zeit_ns(meta.modified().ok()).unwrap_or(0),
-            &datenbank::KiEintrag {
-                thema: Thema::Unklar.kennung().into(),
-                sicherheit: 0.0,
-                stufe: 0,
-                modell: NUTZER.into(),
-                grund: "vom Nutzer weggelassen".into(),
-            },
-        )?;
-    }
-    Ok(())
 }
 
 /// Zielordner der Themen unter `basis` – werden nicht erneut durchsucht.
@@ -180,6 +172,25 @@ fn sammeln(
     Ok(liste)
 }
 
+fn melden(melde: &mut dyn FnMut(Fortschritt), phase: Phase, erledigt: usize, gesamt: usize, pfad: Option<&Path>) {
+    melde(Fortschritt {
+        phase,
+        dateien_erledigt: erledigt as u64,
+        dateien_gesamt: gesamt as u64,
+        bytes_erledigt: 0,
+        bytes_gesamt: 0,
+        aktuell: pfad.map(Path::to_path_buf),
+    });
+}
+
+/// Was nach einer Stufe noch zu tun ist.
+enum Offen {
+    /// Bild: wartet auf das Bildmodell
+    Bild(Bildmerkmale),
+    /// Dokument-Foto oder Scan-PDF: wartet auf die Texterkennung
+    Text { ersatz: Befund },
+}
+
 /// Die gesamte Analyse.
 pub fn analysieren(
     opt: &KiOptionen,
@@ -189,62 +200,51 @@ pub fn analysieren(
     let mut erg = KiErgebnis::default();
     let db = datenbank::Datenbank::oeffnen(&opt.datenbank)?;
     let cache = opt.datenbank.parent().map(|p| p.join("ki_cache"));
+    let abgebrochen = || abbruch.load(Ordering::Relaxed);
 
     // Modelle ermitteln
     let ordner = opt.modellordner.clone().or_else(modelle::ordner);
     let liste: Vec<Modell> = ordner.as_deref().map(modelle::auflisten).unwrap_or_default();
     let bildmodell = modelle::bildmodell(&liste).cloned();
+    let ocrmodell = modelle::texterkennung(&liste).cloned();
     if bildmodell.is_none() {
         erg.warnungen.push(
             "Bildmodell nicht gefunden (Ordner „modelle“) – Fotos werden nur nach Kamera-Daten und Namen eingeordnet."
                 .into(),
         );
     }
-    let sprachmodell: Option<Modell> = match &opt.sprachmodell {
-        None => None,
-        Some(id) => match liste.iter().find(|m| &m.eintrag.id == id && m.vorhanden) {
-            Some(m) => Some(m.clone()),
-            None => {
-                erg.warnungen.push(format!(
-                    "Gewähltes Sprachmodell „{id}“ nicht gefunden – nur schnelle Erkennung. Unsichere Dateien bleiben liegen."
-                ));
-                None
-            }
-        },
-    };
-    let signatur = format!(
-        "{}|{}",
-        bildmodell.as_ref().map(|m| m.eintrag.id.as_str()).unwrap_or(""),
-        sprachmodell.as_ref().map(|m| m.eintrag.id.as_str()).unwrap_or("")
-    );
+    if ocrmodell.is_none() {
+        erg.warnungen.push(
+            "Texterkennung nicht gefunden (Ordner „modelle“) – Fotos und Scans von Dokumenten bleiben unklar.".into(),
+        );
+    }
 
     let kandidaten = sammeln(opt, abbruch, melde, &mut erg)?;
-    let gesamt = kandidaten.len() as u64;
-
-    // Stufe 1 (und Wiederverwendung)
+    let n = kandidaten.len();
+    let mut befunde: Vec<Option<Befund>> = vec![None; n];
+    let mut merkmale: Vec<Option<Vec<f32>>> = vec![None; n];
+    let mut fragen: Vec<bool> = vec![false; n];
+    let mut vom_nutzer: Vec<bool> = vec![false; n];
     let mut offen: Vec<(usize, Offen)> = Vec::new();
-    let mut fertig: Vec<Option<Befund>> = vec![None; kandidaten.len()];
+
+    // Regeln (und Wiederverwendung)
     let mut letzte = Instant::now() - Duration::from_secs(1);
     for (i, k) in kandidaten.iter().enumerate() {
-        if abbruch.load(Ordering::Relaxed) {
+        if abgebrochen() {
             return Err(Fehlschlag::Abgebrochen);
         }
         if letzte.elapsed() >= Duration::from_millis(100) {
             letzte = Instant::now();
-            melde(Fortschritt {
-                phase: Phase::KiRegeln,
-                dateien_erledigt: i as u64,
-                dateien_gesamt: gesamt,
-                bytes_erledigt: 0,
-                bytes_gesamt: 0,
-                aktuell: Some(k.pfad.clone()),
-            });
+            melden(melde, Phase::KiRegeln, i, n, Some(&k.pfad));
         }
         if let Some(e) = db.ki_ergebnis(&name_bytes(&k.pfad), k.groesse, k.mtime_ns)? {
             let thema = Thema::aus_kennung(&e.thema).unwrap_or(Thema::Unklar);
-            if thema != Thema::Unklar || e.modell == signatur || e.modell == NUTZER {
+            // Unklare Ergebnisse werden neu geprüft (neue Beispiele, neue
+            // Modelle); Entscheidungen des Nutzers bleiben.
+            if thema != Thema::Unklar || e.modell == NUTZER || e.modell == BEISPIEL {
                 erg.wiederverwendet += 1;
-                fertig[i] =
+                vom_nutzer[i] = e.modell == NUTZER;
+                befunde[i] =
                     Some(Befund::neu(thema, e.sicherheit as f32, e.stufe as u8, format!("{} (gespeichert)", e.grund)));
                 continue;
             }
@@ -255,34 +255,33 @@ pub fn analysieren(
                 let name = k.pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 match text::lesen(&k.pfad) {
                     Some(t) if regeln::text_brauchbar(&t) => match regeln::dokument(&t, &name) {
-                        DokumentRegel::Fertig(b) => fertig[i] = Some(b),
-                        DokumentRegel::Unsicher(b) => offen.push((i, Offen::Sprache { ersatz: b, text: Some(t) })),
+                        DokumentRegel::Fertig(b) => befunde[i] = Some(b),
+                        DokumentRegel::Unsicher(b) => {
+                            befunde[i] = Some(b);
+                            fragen[i] = true;
+                        }
                     },
-                    // kein brauchbarer Text (z. B. gescanntes PDF): bleibt liegen [F27]
-                    _ => fertig[i] = Some(Befund::unklar(1, "kein lesbarer Text (z. B. eingescanntes PDF)")),
+                    // kein Text: eingescanntes PDF -> Texterkennung [F27]
+                    _ if regeln::ist_pdf(&k.pfad) => offen.push((
+                        i,
+                        Offen::Text { ersatz: Befund::unklar(1, "kein lesbarer Text (eingescanntes PDF?)") },
+                    )),
+                    _ => befunde[i] = Some(Befund::unklar(1, "kein lesbarer Text")),
                 }
             }
             _ => {}
         }
-        if let Some(b) = &fertig[i] {
-            speichern(&db, k, b, &signatur)?;
+        if let Some(b) = &befunde[i] {
+            speichern(&db, k, b, "")?;
         }
     }
 
-    // Stufe 2: Bildmodell
-    let bilder: Vec<usize> =
-        offen.iter().enumerate().filter(|(_, (_, o))| matches!(o, Offen::Bild(_))).map(|(j, _)| j).collect();
+    // Bildmodell
+    let bilder: Vec<usize> = (0..offen.len()).filter(|&j| matches!(offen[j].1, Offen::Bild(_))).collect();
     let mut modell2: Option<Bildmodell> = None;
     if !bilder.is_empty() {
         if let Some(m) = &bildmodell {
-            melde(Fortschritt {
-                phase: Phase::KiBild,
-                dateien_erledigt: 0,
-                dateien_gesamt: bilder.len() as u64,
-                bytes_erledigt: 0,
-                bytes_gesamt: 0,
-                aktuell: None,
-            });
+            melden(melde, Phase::KiBild, 0, bilder.len(), None);
             match modelle::pruefen(m, Some(&db)).and_then(|_| {
                 Bildmodell::laden(
                     &m.datei("gewichte").unwrap_or_default(),
@@ -297,39 +296,31 @@ pub fn analysieren(
         }
     }
     const PAKET: usize = 8;
-    for (n, paket) in bilder.chunks(PAKET).enumerate() {
-        if abbruch.load(Ordering::Relaxed) {
+    for (nr, paket) in bilder.chunks(PAKET).enumerate() {
+        if abgebrochen() {
             return Err(Fehlschlag::Abgebrochen);
         }
-        let erstes = &kandidaten[offen[paket[0]].0];
-        melde(Fortschritt {
-            phase: Phase::KiBild,
-            dateien_erledigt: (n * PAKET) as u64,
-            dateien_gesamt: bilder.len() as u64,
-            bytes_erledigt: 0,
-            bytes_gesamt: 0,
-            aktuell: Some(erstes.pfad.clone()),
-        });
-        // Bilder vorbereiten; nicht lesbare gesondert
+        melden(melde, Phase::KiBild, nr * PAKET, bilder.len(), Some(&kandidaten[offen[paket[0]].0].pfad));
         let mut daten = Vec::new();
         let mut zu: Vec<usize> = Vec::new();
         for &j in paket {
-            let (i, _) = &offen[j];
-            match &modell2 {
-                Some(_) => match Bildmodell::vorbereiten(&kandidaten[*i].pfad) {
-                    Ok(d) => {
-                        daten.push(d);
-                        zu.push(j);
-                    }
-                    Err(e) => {
-                        erg.hinweise.push(Fehler { pfad: kandidaten[*i].pfad.clone(), meldung: e });
-                        offen[j].1 = Offen::Sprache { ersatz: Befund::unklar(2, "Bild nicht lesbar"), text: None };
-                    }
-                },
-                None => zu.push(j),
+            let i = offen[j].0;
+            if modell2.is_none() {
+                zu.push(j);
+                continue;
+            }
+            match Bildmodell::vorbereiten(&kandidaten[i].pfad) {
+                Ok(d) => {
+                    daten.push(d);
+                    zu.push(j);
+                }
+                Err(e) => {
+                    erg.hinweise.push(Fehler { pfad: kandidaten[i].pfad.clone(), meldung: e });
+                    befunde[i] = Some(Befund::unklar(2, "Bild nicht lesbar"));
+                }
             }
         }
-        let anteile = match &modell2 {
+        let werte: Vec<Option<(bild::Anteile, Vec<f32>)>> = match &modell2 {
             Some(m) => match m.bewerten(&daten) {
                 Ok(a) => a.into_iter().map(Some).collect(),
                 Err(e) => {
@@ -340,128 +331,295 @@ pub fn analysieren(
             },
             None => vec![None; zu.len()],
         };
-        for (j, a) in zu.into_iter().zip(anteile) {
-            let (i, o) = &mut offen[j];
-            let Offen::Bild(merkmale) = o else { continue };
-            let urteil = match a {
-                Some(a) => bild::zusammenfuehren(merkmale, &a),
-                None => match regeln::bild_ohne_modell(merkmale) {
+        for (j, w) in zu.into_iter().zip(werte) {
+            let i = offen[j].0;
+            let Offen::Bild(m) = &offen[j].1 else { continue };
+            let urteil = match w {
+                Some((a, merkmal)) => {
+                    merkmale[i] = Some(merkmal);
+                    bild::zusammenfuehren(m, &a)
+                }
+                None => match regeln::bild_ohne_modell(m) {
                     Some(b) => Urteil::Fertig(b),
-                    None => Urteil::Sprachmodell(Befund::unklar(1, "ohne Bildmodell nicht erkennbar")),
+                    None => Urteil::Offen(Befund::unklar(1, "ohne Bildmodell nicht erkennbar")),
                 },
             };
             match urteil {
-                Urteil::Fertig(b) => {
-                    speichern(&db, &kandidaten[*i], &b, &signatur)?;
-                    fertig[*i] = Some(b);
-                    *o = Offen::Sprache { ersatz: Befund::unklar(0, ""), text: None };
-                    // erledigt (siehe unten)
+                Urteil::Fertig(b) => befunde[i] = Some(b),
+                Urteil::Dokument(ersatz) => offen[j].1 = Offen::Text { ersatz },
+                Urteil::Offen(b) => {
+                    befunde[i] = Some(b);
+                    fragen[i] = true;
                 }
-                Urteil::Sprachmodell(ersatz) => *o = Offen::Sprache { ersatz, text: None },
+            }
+            if let Some(b) = &befunde[i] {
+                speichern(&db, &kandidaten[i], b, "")?;
             }
         }
     }
-    drop(modell2); // nie zwei Modelle gleichzeitig im Speicher
+    drop(modell2); // Speicher freigeben, bevor das nächste Modell geladen wird
 
-    // Stufe 3: Sprachmodell
-    let sprache: Vec<usize> =
-        offen.iter().enumerate().filter(|(_, (i, _))| fertig[*i].is_none()).map(|(j, _)| j).collect();
-    let mut modell3: Option<Sprachmodell> = None;
-    if !sprache.is_empty() {
-        if let Some(m) = &sprachmodell {
-            melde(Fortschritt {
-                phase: Phase::KiSprache,
-                dateien_erledigt: 0,
-                dateien_gesamt: sprache.len() as u64,
-                bytes_erledigt: 0,
-                bytes_gesamt: 0,
-                aktuell: None,
-            });
+    // Texterkennung für Dokument-Fotos und eingescannte PDFs
+    let texte: Vec<usize> = (0..offen.len()).filter(|&j| matches!(offen[j].1, Offen::Text { .. })).collect();
+    let mut ocr: Option<Texterkennung> = None;
+    if !texte.is_empty() {
+        if let Some(m) = &ocrmodell {
+            melden(melde, Phase::KiText, 0, texte.len(), None);
             match modelle::pruefen(m, Some(&db)).and_then(|_| {
-                Sprachmodell::laden(&m.datei("modell").unwrap_or_default(), m.datei("projektor").as_deref())
+                Texterkennung::laden(&m.datei("erkennung").unwrap_or_default(), &m.datei("lesen").unwrap_or_default())
             }) {
-                Ok(s) => modell3 = Some(s),
-                Err(e) => erg.warnungen.push(format!("Sprachmodell nicht nutzbar: {e}")),
+                Ok(t) => ocr = Some(t),
+                Err(e) => erg.warnungen.push(format!("Texterkennung nicht nutzbar: {e}")),
             }
         }
     }
-    let sig3 =
-        if modell3.is_some() { signatur.clone() } else { format!("{}|", signatur.split('|').next().unwrap_or("")) };
-    for (n, &j) in sprache.iter().enumerate() {
-        if abbruch.load(Ordering::Relaxed) {
+    for (nr, &j) in texte.iter().enumerate() {
+        if abgebrochen() {
             return Err(Fehlschlag::Abgebrochen);
         }
-        let (i, o) = &offen[j];
-        let k = &kandidaten[*i];
-        let Offen::Sprache { ersatz, text: t } = o else { continue };
-        melde(Fortschritt {
-            phase: Phase::KiSprache,
-            dateien_erledigt: n as u64,
-            dateien_gesamt: sprache.len() as u64,
-            bytes_erledigt: 0,
-            bytes_gesamt: 0,
-            aktuell: Some(k.pfad.clone()),
+        let i = offen[j].0;
+        let k = &kandidaten[i];
+        let Offen::Text { ersatz } = &offen[j].1 else { continue };
+        melden(melde, Phase::KiText, nr, texte.len(), Some(&k.pfad));
+        let gelesen: Option<Result<String, String>> = ocr.as_ref().map(|o| {
+            if regeln::ist_pdf(&k.pfad) {
+                match text::pdf_seitenbild(&k.pfad) {
+                    Some(b) => o.bild(&b),
+                    None => Ok(String::new()),
+                }
+            } else {
+                o.datei(&k.pfad)
+            }
         });
-        let b = match &mut modell3 {
-            Some(s) => {
-                let r = match (k.art, t) {
-                    (Art::Dokument, Some(t)) => {
-                        let name = k.pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        s.text(&name, &text::auszug(t, 2500))
-                    }
-                    (Art::Bild, _) if s.kann_bilder() => s.bild(&k.pfad),
-                    _ => Ok(ersatz.clone()),
-                };
-                match r {
-                    Ok(b) => b,
-                    Err(e) => {
-                        erg.hinweise.push(Fehler { pfad: k.pfad.clone(), meldung: e });
+        let name = k.pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let b = match gelesen {
+            Some(Ok(t)) if regeln::text_brauchbar(&t) => match regeln::dokument(&t, &name) {
+                DokumentRegel::Fertig(b) if b.thema != Thema::Unklar => {
+                    Befund { stufe: 2, grund: format!("Texterkennung: {}", b.grund), ..b }
+                }
+                // Text gelesen, aber weder eindeutig Rechnung noch Vertrag
+                DokumentRegel::Fertig(b) | DokumentRegel::Unsicher(b) => {
+                    fragen[i] = true;
+                    if ersatz.thema != Thema::Unklar {
                         ersatz.clone()
+                    } else {
+                        Befund { stufe: 2, grund: format!("Texterkennung: {}", b.grund), ..b }
                     }
                 }
+            },
+            Some(Err(e)) => {
+                erg.hinweise.push(Fehler { pfad: k.pfad.clone(), meldung: e });
+                fragen[i] = true;
+                ersatz.clone()
             }
-            None => ersatz.clone(),
+            _ => {
+                fragen[i] = true;
+                ersatz.clone()
+            }
         };
-        speichern(&db, k, &b, &sig3)?;
-        fertig[*i] = Some(b);
+        speichern(&db, k, &b, "")?;
+        befunde[i] = Some(b);
     }
-    drop(modell3);
+    drop(ocr);
 
-    melde(Fortschritt {
-        phase: if sprachmodell.is_some() { Phase::KiSprache } else { Phase::KiBild },
-        dateien_erledigt: gesamt,
-        dateien_gesamt: gesamt,
-        bytes_erledigt: 0,
-        bytes_gesamt: 0,
-        aktuell: None,
-    });
-    for (k, b) in kandidaten.into_iter().zip(fertig) {
-        let befund = b.unwrap_or_else(|| Befund::unklar(1, "nicht geprüft"));
+    // Gelernte Beispiele übertragen [F34]
+    let beispiele = db.ki_beispiele()?;
+    if !beispiele.is_empty() {
+        for i in 0..n {
+            let Some(m) = &merkmale[i] else { continue };
+            if befunde[i].as_ref().is_some_and(|b| b.thema != Thema::Unklar) {
+                continue;
+            }
+            if let Some((thema, a)) = bestes_beispiel(m, &beispiele) {
+                let b = uebertragen_befund(thema, a);
+                speichern(&db, &kandidaten[i], &b, BEISPIEL)?;
+                befunde[i] = Some(b);
+                fragen[i] = false;
+                erg.uebertragen += 1;
+            }
+        }
+    }
+
+    melden(melde, Phase::KiText, n, n, None);
+    for (i, k) in kandidaten.into_iter().enumerate() {
+        let befund = befunde[i].take().unwrap_or_else(|| Befund::unklar(1, "nicht geprüft"));
+        let frage = fragen[i] && befund.thema == Thema::Unklar && !vom_nutzer[i];
         erg.dateien.push(DateiBefund {
             pfad: k.pfad,
             basis: k.basis,
             groesse: k.groesse,
             mtime_ns: k.mtime_ns,
             befund,
+            merkmal: merkmale[i].take(),
+            fragen: frage,
         });
     }
     Ok(erg)
 }
 
-fn speichern(db: &datenbank::Datenbank, k: &Kandidat, b: &Befund, signatur: &str) -> Result<(), Fehlschlag> {
+/// Ähnlichstes Beispiel ab der Schwelle: (Thema, Ähnlichkeit).
+fn bestes_beispiel(m: &[f32], beispiele: &[(Vec<f32>, String)]) -> Option<(Thema, f32)> {
+    beispiele
+        .iter()
+        .filter(|(b, _)| b.len() == m.len())
+        .map(|(b, t)| (Thema::aus_kennung(t).unwrap_or(Thema::Unklar), bild::aehnlichkeit(m, b)))
+        .filter(|(_, a)| *a >= AEHNLICH)
+        .max_by(|x, y| x.1.total_cmp(&y.1))
+}
+
+fn uebertragen_befund(thema: Thema, aehnlichkeit: f32) -> Befund {
+    let pz = (aehnlichkeit * 100.0).round() as u32;
+    if thema == Thema::Unklar {
+        Befund::unklar(2, format!("ähnlich wie ein Bild, das du als „nichts davon“ markiert hast ({pz} %)"))
+    } else {
+        Befund::neu(thema, aehnlichkeit.max(SCHWELLE), 2, format!("ähnlich wie ein von dir zugeordnetes Bild ({pz} %)"))
+    }
+}
+
+fn speichern(db: &datenbank::Datenbank, k: &Kandidat, b: &Befund, modell: &str) -> Result<(), Fehlschlag> {
+    speichern_roh(db, &k.pfad, k.groesse, k.mtime_ns, b, modell)
+}
+
+fn speichern_roh(
+    db: &datenbank::Datenbank,
+    pfad: &Path,
+    groesse: u64,
+    mtime_ns: i64,
+    b: &Befund,
+    modell: &str,
+) -> Result<(), Fehlschlag> {
     db.ki_speichern(
-        &name_bytes(&k.pfad),
-        k.groesse,
-        k.mtime_ns,
+        &name_bytes(pfad),
+        groesse,
+        mtime_ns,
         &datenbank::KiEintrag {
             thema: b.thema.kennung().into(),
             sicherheit: b.sicherheit as f64,
             stufe: b.stufe as i64,
-            modell: signatur.into(),
+            modell: modell.into(),
             grund: b.grund.clone(),
         },
     )?;
     Ok(())
+}
+
+// ------------------------------------------------------------ Rückfrage --
+
+/// Vom Nutzer in der Vorschau weggelassene Dateien merken: Sie werden
+/// künftig nicht erneut vorgeschlagen [F26].
+pub fn ablehnen(datenbank: &Path, pfade: &[PathBuf]) -> Result<(), Fehlschlag> {
+    let db = datenbank::Datenbank::oeffnen(datenbank)?;
+    for p in pfade {
+        let Ok(meta) = std::fs::metadata(p) else { continue };
+        let b = Befund::unklar(0, "vom Nutzer weggelassen");
+        speichern_roh(&db, p, meta.len(), zeit_ns(meta.modified().ok()).unwrap_or(0), &b, NUTZER)?;
+    }
+    Ok(())
+}
+
+/// Art einer Gruppe in der Rückfrage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GruppenArt {
+    /// Ähnliche Bilder
+    Aehnlich,
+    /// Bilder ohne ähnliche Partner
+    Einzeln,
+    /// Dokumente (ohne Vorschaubild)
+    Dokumente,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gruppe {
+    pub art: GruppenArt,
+    /// Indizes in `KiErgebnis::dateien`
+    pub dateien: Vec<usize>,
+}
+
+/// Offene Dateien in Gruppen für die Rückfrage: größte Gruppen ähnlicher
+/// Bilder zuerst, dann einzelne Bilder, dann Dokumente [F34].
+pub fn gruppieren(erg: &KiErgebnis, ausgenommen: &HashSet<usize>) -> Vec<Gruppe> {
+    let offen = |i: &usize| erg.dateien[*i].fragen && !ausgenommen.contains(i);
+    let alle: Vec<usize> = (0..erg.dateien.len()).filter(offen).collect();
+    // Bilder mit Merkmal: einfache Leitbild-Gruppierung
+    let mut gruppen: Vec<(Vec<f32>, Vec<usize>)> = Vec::new();
+    let mut ohne_merkmal = Vec::new();
+    let mut dokumente = Vec::new();
+    for &i in &alle {
+        let d = &erg.dateien[i];
+        if !d.ist_bild() {
+            dokumente.push(i);
+            continue;
+        }
+        let Some(m) = &d.merkmal else {
+            ohne_merkmal.push(i);
+            continue;
+        };
+        match gruppen
+            .iter_mut()
+            .filter(|(_, g)| g.len() < GRUPPE_MAX)
+            .map(|(l, g)| (bild::aehnlichkeit(m, l), g))
+            .filter(|(a, _)| *a >= GRUPPE)
+            .max_by(|x, y| x.0.total_cmp(&y.0))
+        {
+            Some((_, g)) => g.push(i),
+            None => gruppen.push((m.clone(), vec![i])),
+        }
+    }
+    gruppen.sort_by_key(|(_, g)| std::cmp::Reverse(g.len()));
+    let mut aus: Vec<Gruppe> = Vec::new();
+    let mut einzeln: Vec<usize> = ohne_merkmal;
+    for (_, g) in gruppen {
+        if g.len() >= 2 {
+            aus.push(Gruppe { art: GruppenArt::Aehnlich, dateien: g });
+        } else {
+            einzeln.extend(g);
+        }
+    }
+    for teil in einzeln.chunks(GRUPPE_MAX) {
+        aus.push(Gruppe { art: GruppenArt::Einzeln, dateien: teil.to_vec() });
+    }
+    for teil in dokumente.chunks(GRUPPE_MAX) {
+        aus.push(Gruppe { art: GruppenArt::Dokumente, dateien: teil.to_vec() });
+    }
+    aus
+}
+
+/// Antwort des Nutzers in der Rückfrage: die gewählten Dateien gehören zu
+/// `thema` (Unklar = „nichts davon“, bleibt liegen). Wird gespeichert und
+/// als Beispiel gemerkt; ähnliche offene Bilder werden mit eingeordnet.
+/// Liefert die Anzahl übertragener Dateien.
+pub fn zuordnen(datenbank: &Path, erg: &mut KiErgebnis, auswahl: &[usize], thema: Thema) -> Result<usize, Fehlschlag> {
+    let db = datenbank::Datenbank::oeffnen(datenbank)?;
+    let mut neue_beispiele: Vec<Vec<f32>> = Vec::new();
+    for &i in auswahl {
+        let Some(d) = erg.dateien.get_mut(i) else { continue };
+        d.befund = if thema == Thema::Unklar {
+            Befund::unklar(0, "von dir: keins der Themen")
+        } else {
+            Befund::neu(thema, 1.0, 0, "von dir zugeordnet")
+        };
+        d.fragen = false;
+        speichern_roh(&db, &d.pfad, d.groesse, d.mtime_ns, &d.befund, NUTZER)?;
+        if let Some(m) = &d.merkmal {
+            db.ki_beispiel_speichern(m, thema.kennung())?;
+            neue_beispiele.push(m.clone());
+        }
+    }
+    // auf ähnliche offene Bilder übertragen
+    let beispiele: Vec<(Vec<f32>, String)> =
+        neue_beispiele.into_iter().map(|m| (m, thema.kennung().to_string())).collect();
+    let mut n = 0;
+    for d in erg.dateien.iter_mut().filter(|d| d.fragen) {
+        let Some(m) = &d.merkmal else { continue };
+        if let Some((t, a)) = bestes_beispiel(m, &beispiele) {
+            d.befund = uebertragen_befund(t, a);
+            d.fragen = false;
+            speichern_roh(&db, &d.pfad, d.groesse, d.mtime_ns, &d.befund, BEISPIEL)?;
+            n += 1;
+        }
+    }
+    erg.uebertragen += n as u64;
+    Ok(n)
 }
 
 /// Anzahl je Thema (für Vorschau und Bericht).

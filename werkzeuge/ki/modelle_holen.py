@@ -2,10 +2,13 @@
 """Lädt die KI-Modelle für den Dateisortierer und schreibt modelle.json.
 
 Wird vom GitHub-Bau benutzt (Ordner wird zwischengespeichert). Aufruf:
-    python3 modelle_holen.py <zielordner>
+    python3 modelle_holen.py <zielordner> [--mit-sprachmodellen]
+
+Seit 0.7: Bildmodell + Texterkennung. Die Sprachmodelle (Qwen) werden nur
+noch mit --mit-sprachmodellen geladen.
 
 Benötigt: pip install safetensors numpy blake3
-Alle Modelle: Lizenz Apache 2.0.
+Lizenzen: SigLIP 2 und Qwen Apache 2.0; ocrs-Modelle Apache 2.0 / MIT.
 """
 import json
 import os
@@ -34,6 +37,9 @@ SPRACHMODELLE = [
     },
 ]
 
+# Texterkennung (ocrs, https://github.com/robertknight/ocrs-models)
+OCR_URL = "https://ocrs-models.s3-accelerate.amazonaws.com"
+
 BILDMODELL = {
     "id": "siglip2-base",
     "name": "SigLIP 2 Base",
@@ -47,15 +53,15 @@ def dateien(repo):
         return [s["rfilename"] for s in json.load(r)["siblings"]]
 
 
-def laden(repo, datei, ziel):
+def laden(repo, datei, ziel, url=None):
     if os.path.exists(ziel) and os.path.getsize(ziel) > 0:
         print("vorhanden:", ziel)
         return
     os.makedirs(os.path.dirname(ziel), exist_ok=True)
-    print("lade", repo, datei)
+    url = url or f"{HF}/{repo}/resolve/main/{datei}"
+    print("lade", url)
     subprocess.run(
-        ["curl", "-L", "--fail", "--retry", "5", "--retry-delay", "5", "-sS", "-o", ziel + ".teil",
-         f"{HF}/{repo}/resolve/main/{datei}"],
+        ["curl", "-L", "--fail", "--retry", "5", "--retry-delay", "5", "-sS", "-o", ziel + ".teil", url],
         check=True,
     )
     os.replace(ziel + ".teil", ziel)
@@ -119,8 +125,21 @@ def main():
     })
     print("Bildmodell:", groesse // (1 << 20), "MB")
 
-    # Sprachmodelle (Stufe 3)
-    for s in SPRACHMODELLE:
+    # Texterkennung
+    for datei in ["text-detection.onnx", "text-recognition.onnx"]:
+        laden(None, datei, os.path.join(basis, "ocrs", datei), url=f"{OCR_URL}/{datei}")
+    modelle.append({
+        "id": "ocrs", "name": "Texterkennung (ocrs)", "art": "ocr",
+        "beschreibung": "Liest Text in Fotos und Scans von Dokumenten.",
+        "tempo": "schnell", "ram_mb": 200, "lizenz": "Apache-2.0 / MIT",
+        "dateien": [
+            eintrag_datei(basis, "erkennung", "ocrs/text-detection.onnx"),
+            eintrag_datei(basis, "lesen", "ocrs/text-recognition.onnx"),
+        ],
+    })
+
+    # Sprachmodelle (seit 0.7 abgeschaltet)
+    for s in (SPRACHMODELLE if "--mit-sprachmodellen" in sys.argv else []):
         liste = dateien(s["repo"])
         name = s["repo"].split("/")[1].replace("-GGUF", "")
         modell = waehle(liste, [f"{name}-Q4_K_M.gguf", f"{name}-UD-Q4_K_XL.gguf"])
@@ -142,10 +161,12 @@ def main():
         json.dump({"modelle": modelle}, f, ensure_ascii=False, indent=2)
     with open(os.path.join(basis, "LIZENZEN.txt"), "w", encoding="utf-8") as f:
         f.write(
-            "KI-Modelle im Ordner \"modelle\" – alle unter der Apache License 2.0:\n\n"
+            "KI-Modelle im Ordner \"modelle\":\n\n"
             "- SigLIP 2 Base (google/siglip2-base-patch16-224), Google, umgewandelt in 16 Bit\n"
-            "- Qwen3.5 0.8B und Qwen3.5 2B (Qwen/Alibaba Cloud), GGUF-Fassung von unsloth\n\n"
-            "Lizenztext: https://www.apache.org/licenses/LICENSE-2.0\n"
+            "  Lizenz: Apache License 2.0\n"
+            "- Texterkennung ocrs (text-detection, text-recognition), Robert Knight\n"
+            "  Lizenz: Apache License 2.0 oder MIT (https://github.com/robertknight/ocrs-models)\n\n"
+            "Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0\n"
         )
     print("fertig:", basis)
 

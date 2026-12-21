@@ -74,12 +74,11 @@ fn umgebung() -> Umgebung {
     Umgebung { basis, db, modelle, _t: t }
 }
 
-fn optionen(u: &Umgebung, modellordner: PathBuf, sprachmodell: Option<String>) -> KiOptionen {
+fn optionen(u: &Umgebung, modellordner: PathBuf) -> KiOptionen {
     KiOptionen {
         ordner: vec![u.basis.clone()],
         datenbank: u.db.clone(),
         modellordner: Some(modellordner),
-        sprachmodell,
         ausschluss_ordner: Vec::new(),
         aufnahmedatum: true,
     }
@@ -119,7 +118,7 @@ fn ohne_modelle_nur_regeln() {
     );
     schreibe(&b.join("Dokumente/2024/gescannt.pdf"), b"%PDF-1.4 kaputt");
 
-    let opt = optionen(&u, u.modelle.clone(), None);
+    let opt = optionen(&u, u.modelle.clone());
     let abbruch = AtomicBool::new(false);
     let (plan, erg) = ki::themen_planen(&opt, &abbruch, &mut |_| {}).unwrap();
     let thema = |n: &str| erg.dateien.iter().find(|d| d.pfad.ends_with(n)).map(|d| d.befund.thema);
@@ -158,15 +157,74 @@ fn ohne_modelle_nur_regeln() {
     assert!(b.join("Fotos/2024/03/IMG-20240301-WA0001.png").exists(), "unklare Dateien bleiben liegen");
     assert!(!b.join("Fotos/2021").exists(), "leer gewordene Ordner werden entfernt");
 
-    // Erneuter Lauf: Ergebnisse aus der Datenbank, Themenordner nicht erneut [F26]
+    // Erneuter Lauf: Themenordner nicht erneut; unklare Dateien werden neu
+    // geprüft, die Entscheidung des Nutzers (bild.png) bleibt [F26]
     let (plan2, erg2) = ki::themen_planen(&opt, &abbruch, &mut |_| {}).unwrap();
     assert!(plan2.aktionen.is_empty());
-    assert_eq!(erg2.wiederverwendet, erg2.dateien.len() as u64);
+    assert_eq!(erg2.dateien.len(), 4);
+    assert_eq!(erg2.wiederverwendet, 1);
 
     // Rückgängig über den Verlauf
     let lauf = bericht.lauf_id;
     let rueck = kern::aktionen::rueckgaengig_planen(&u.db, lauf).unwrap();
     assert_eq!(rueck.aktionen.len(), 5);
+}
+
+/// Rückfrage: Gruppen ähnlicher Bilder, Zuordnung durch den Nutzer,
+/// Übertragung auf ähnliche Bilder und dauerhaftes Merken [F34].
+#[test]
+fn rueckfrage_gruppen_und_uebertragen() {
+    use ki::analyse::{DateiBefund, GruppenArt};
+    let u = umgebung();
+    let merkmal = |a: f32, b: f32| {
+        let n = (a * a + b * b).sqrt();
+        let mut v = vec![0f32; 8];
+        v[0] = a / n;
+        v[1] = b / n;
+        v
+    };
+    let datei = |name: &str, m: Option<Vec<f32>>| DateiBefund {
+        pfad: u.basis.join(name),
+        basis: u.basis.clone(),
+        groesse: 10,
+        mtime_ns: 1,
+        befund: ki::Befund::unklar(2, "unsicher"),
+        merkmal: m,
+        fragen: true,
+    };
+    let mut erg = ki::KiErgebnis {
+        dateien: vec![
+            datei("hund1.jpg", Some(merkmal(1.0, 0.0))),
+            datei("hund2.jpg", Some(merkmal(1.0, 0.1))),
+            datei("hund3.jpg", Some(merkmal(1.0, 0.2))),
+            datei("auto.jpg", Some(merkmal(0.0, 1.0))),
+            datei("brief.pdf", None),
+        ],
+        ..Default::default()
+    };
+    let gruppen = ki::gruppieren(&erg, &Default::default());
+    assert_eq!(gruppen.len(), 3, "{gruppen:?}");
+    assert_eq!(gruppen[0].art, GruppenArt::Aehnlich);
+    assert_eq!(gruppen[0].dateien, vec![0, 1, 2]);
+    assert_eq!(gruppen[1].art, GruppenArt::Einzeln);
+    assert_eq!(gruppen[2].art, GruppenArt::Dokumente);
+
+    // Nutzer wählt nur das erste Bild ab der Gruppe aus -> ähnliche werden übertragen
+    let n = ki::zuordnen(&u.db, &mut erg, &[0], Thema::Foto).unwrap();
+    assert_eq!(n, 2);
+    assert!(erg.dateien[..3].iter().all(|d| d.befund.thema == Thema::Foto && !d.fragen));
+    assert!(erg.dateien[3].fragen, "unähnliches Bild bleibt offen");
+    // "nichts davon"
+    ki::zuordnen(&u.db, &mut erg, &[3], Thema::Unklar).unwrap();
+    assert!(!erg.dateien[3].fragen);
+    assert_eq!(ki::gruppieren(&erg, &Default::default()).len(), 1);
+
+    // gemerkt: Beispiele und Entscheidungen liegen in der Datenbank
+    let db = datenbank::Datenbank::oeffnen(&u.db).unwrap();
+    assert_eq!(db.ki_beispiele().unwrap().len(), 2);
+    let e = db.ki_ergebnis(b"hund2.jpg", 10, 1).unwrap().unwrap();
+    assert_eq!(e.thema, "foto");
+    assert_eq!(e.modell, ki::analyse::BEISPIEL);
 }
 
 /// Mit echten Modellen – läuft nur, wenn der Modellordner angegeben ist
@@ -184,67 +242,81 @@ fn mit_modellen() {
         eprintln!("Modell {} ({}) vorhanden={}", m.eintrag.id, m.eintrag.art, m.vorhanden);
         ki::modelle::pruefen(m, None).unwrap();
     }
-    let sprach: Vec<String> =
-        ki::modelle::sprachmodelle(&liste).iter().filter(|m| !m.eigenes).map(|m| m.eintrag.id.clone()).collect();
-    assert!(!sprach.is_empty(), "keine Sprachmodelle in modelle.json");
+    assert!(ki::modelle::bildmodell(&liste).is_some(), "Bildmodell fehlt");
+    assert!(ki::modelle::texterkennung(&liste).is_some(), "Texterkennung fehlt");
 
-    let mut fehler = Vec::new();
-    for wahl in std::iter::once(None).chain(sprach.into_iter().map(Some)) {
-        let u = umgebung();
-        // Testbilder: Name beginnt mit dem erwarteten Thema, z. B. "foto_katzen.jpg"
-        // neutrale Namen, damit der Name das Ergebnis nicht verrät
-        let mut namen: Vec<String> =
-            fs::read_dir(&bilder).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        namen.sort();
-        let mut erwartet = std::collections::HashMap::new();
-        for (i, n) in namen.iter().enumerate() {
-            let ext = Path::new(n).extension().unwrap().to_string_lossy().into_owned();
-            let neutral = format!("datei_{i:02}.{ext}");
-            schreibe(&u.basis.join("Eingang").join(&neutral), &fs::read(Path::new(&bilder).join(n)).unwrap());
-            erwartet.insert(neutral, n.clone());
-        }
-        let opt = optionen(&u, modelle.clone(), wahl.clone());
-        let start = std::time::Instant::now();
-        let (_, erg) = ki::themen_planen(&opt, &AtomicBool::new(false), &mut |_| {}).unwrap();
-        let dauer = start.elapsed();
-        eprintln!("\n=== Sprachmodell: {:?} – {} Dateien in {:.1} s", wahl, erg.dateien.len(), dauer.as_secs_f32());
-        for w in &erg.warnungen {
-            eprintln!("  Warnung: {w}");
-        }
-        for h in &erg.hinweise {
-            eprintln!("  Hinweis: {}: {}", h.pfad.display(), h.meldung);
-        }
-        assert!(
-            !erg.warnungen.iter().any(|w| w.contains("nicht nutzbar")),
-            "Modell konnte nicht geladen werden: {:?}",
-            erg.warnungen
-        );
-        let mut treffer = 0;
-        for d in &erg.dateien {
-            let neutral = d.pfad.file_name().unwrap().to_string_lossy().into_owned();
-            let n = erwartet.get(&neutral).cloned().unwrap_or(neutral);
-            let soll = n.split('_').next().unwrap_or("");
-            let ist = if d.befund.sicherheit >= ki::thema::SCHWELLE { d.befund.thema } else { Thema::Unklar };
-            let ok = ist.kennung() == soll;
-            treffer += ok as u32;
-            eprintln!(
-                "  {} {:40} -> {:12} {:3.0} %  Stufe {}  {}",
-                if ok { "OK  " } else { "FALSCH" },
-                n,
-                ist.name(),
-                d.befund.sicherheit * 100.0,
-                d.befund.stufe,
-                d.befund.grund
-            );
-        }
-        eprintln!("  Treffer: {treffer} von {}", erg.dateien.len());
-        // Mindestanforderung: das eindeutige Foto wird erkannt
-        let katzen = erwartet.iter().find(|(_, v)| v.as_str() == "foto_katzen.jpg").map(|(k, _)| k.clone());
-        if let Some(d) = katzen.and_then(|k| erg.dateien.iter().find(|d| d.pfad.ends_with(&k))) {
-            if d.befund.thema != Thema::Foto {
-                fehler.push(format!("{wahl:?}: Katzenfoto nicht als Foto erkannt"));
-            }
-        }
+    let u = umgebung();
+    // neutrale Namen, damit der Name das Ergebnis nicht verrät;
+    // der echte Name beginnt mit dem erwarteten Thema ("foto_katzen.jpg")
+    let mut namen: Vec<String> =
+        fs::read_dir(&bilder).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    namen.sort();
+    let mut erwartet = std::collections::HashMap::new();
+    for (i, n) in namen.iter().enumerate() {
+        let ext = Path::new(n).extension().unwrap().to_string_lossy().into_owned();
+        let neutral = format!("datei_{i:02}.{ext}");
+        schreibe(&u.basis.join("Eingang").join(&neutral), &fs::read(Path::new(&bilder).join(n)).unwrap());
+        erwartet.insert(neutral, n.clone());
     }
-    assert!(fehler.is_empty(), "{fehler:?}");
+    let soll = |d: &ki::analyse::DateiBefund| -> String {
+        let neutral = d.pfad.file_name().unwrap().to_string_lossy().into_owned();
+        erwartet.get(&neutral).cloned().unwrap_or(neutral)
+    };
+    let opt = optionen(&u, modelle.clone());
+    let start = std::time::Instant::now();
+    let (_, mut erg) = ki::themen_planen(&opt, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let dauer = start.elapsed();
+    eprintln!("\n=== Bildmodell + Texterkennung – {} Dateien in {:.1} s", erg.dateien.len(), dauer.as_secs_f32());
+    for w in &erg.warnungen {
+        eprintln!("  Warnung: {w}");
+    }
+    for h in &erg.hinweise {
+        eprintln!("  Hinweis: {}: {}", h.pfad.display(), h.meldung);
+    }
+    assert!(erg.warnungen.is_empty(), "Modelle nicht nutzbar: {:?}", erg.warnungen);
+    let mut treffer = 0;
+    let mut gefragt = 0;
+    for d in &erg.dateien {
+        let n = soll(d);
+        let erw = n.split('_').next().unwrap_or("");
+        let ist = if d.befund.sicherheit >= ki::thema::SCHWELLE { d.befund.thema } else { Thema::Unklar };
+        let ok = ist.kennung() == erw;
+        treffer += ok as u32;
+        gefragt += d.fragen as u32;
+        eprintln!(
+            "  {} {:36} -> {:12} {:3.0} %  Stufe {}  {}{}",
+            if ok {
+                "OK    "
+            } else if d.fragen {
+                "FRAGE "
+            } else {
+                "FALSCH"
+            },
+            n,
+            ist.name(),
+            d.befund.sicherheit * 100.0,
+            d.befund.stufe,
+            d.befund.grund,
+            if d.fragen { "  [Rückfrage]" } else { "" }
+        );
+    }
+    eprintln!("  Treffer: {treffer} von {}, in der Rückfrage: {gefragt}", erg.dateien.len());
+
+    // Rückfrage durchspielen: Nutzer ordnet jede Gruppe nach dem ersten Bild zu
+    let gruppen = ki::gruppieren(&erg, &Default::default());
+    for g in &gruppen {
+        let namen: Vec<String> = g.dateien.iter().map(|&i| soll(&erg.dateien[i])).collect();
+        eprintln!("  Gruppe {:?}: {}", g.art, namen.join(", "));
+    }
+    if let Some(g) = gruppen.first() {
+        let erstes = &erg.dateien[g.dateien[0]];
+        let thema = Thema::aus_kennung(soll(erstes).split('_').next().unwrap()).unwrap_or(Thema::Unklar);
+        let n = ki::zuordnen(&u.db, &mut erg, &g.dateien[..1], thema).unwrap();
+        eprintln!("  Zuordnung {thema:?}: {n} ähnliche übertragen");
+    }
+
+    let katzen = erwartet.iter().find(|(_, v)| v.as_str() == "foto_katzen.jpg").map(|(k, _)| k.clone());
+    if let Some(d) = katzen.and_then(|k| erg.dateien.iter().find(|d| d.pfad.ends_with(&k))) {
+        assert_eq!(d.befund.thema, Thema::Foto, "Katzenfoto nicht als Foto erkannt");
+    }
 }
