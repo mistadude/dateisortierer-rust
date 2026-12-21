@@ -4,6 +4,23 @@ Regel (Auftraggeber, 20.12.2026): Kleine Verbesserungen bekommen keine eigene
 Zwischenversion, sondern werden mit dem nächsten Meilenstein eingebaut.
 
 Offen
+NÄCHSTES UPDATE (KI-Themen 2, Wunsch Auftraggeber 21.12.2026):
+- [KI] Alltags-Themen statt vier fester Themen:
+  Fotos: eigene Fotos bleiben in Fotos\JJJJ\MM (kein eigener Ordner
+  mehr); herausgefiltert werden Screenshots/Memes, Messenger-Bilder
+  (WhatsApp & Co.) und Fotos von Dokumenten (-> passendes Dokument-Thema).
+  Dokumente: Rechnungen/Belege, Verträge, Versicherung, Bank/Finanzen,
+  Steuer/Behörden, Arbeit/Gehalt, Gesundheit (Stichwörter DE/EN).
+- [KI] Themen-Auswahl zu Beginn der KI-Sortierung: vorgeschlagene Themen
+  zum Ankreuzen + "Eigenes Thema hinzufügen" (Name, kurze Beschreibung,
+  optional Stichwörter für Dokumente). Vorsortieren mit diesen Themen,
+  danach Rückfrage mit Vorschaubildern (lernt an Beispielen). Auswahl
+  wird gespeichert; geänderte Themen -> betroffene Dateien neu bewerten.
+- [KI] Zusammenhängende Fotos über Metadaten erkennen: Aufnahmeort (GPS)
+  und Aufnahmezeit -> Reisen/Ereignisse (z. B. "Italien, 12.-19.08.2023")
+  als Vorschlag in der Rückfrage; Ortsnamen offline über eine
+  mitgelieferte Ortsdatenbank. (Hebt die frühere Entscheidung "kein GPS,
+  einfach halten" auf.)
 - [später] Suche bei mehreren Millionen Dateien: Vergleichs-Kandidaten
   seitenweise aus der Datenbank lesen (Arbeitsspeicher, siehe MESSUNGEN).
 - [später] Sortier-Vorschau bei mehreren Millionen Dateien ordnerweise.
