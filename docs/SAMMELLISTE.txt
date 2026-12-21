@@ -21,6 +21,24 @@ NÄCHSTES UPDATE (KI-Themen 2, Wunsch Auftraggeber 21.12.2026):
   als Vorschlag in der Rückfrage; Ortsnamen offline über eine
   mitgelieferte Ortsdatenbank. (Hebt die frühere Entscheidung "kein GPS,
   einfach halten" auf.)
+- [Metadaten] Zuhause/unterwegs: häufigster Aufnahmeort = Zuhause; Fotos
+  weit weg davon als Ausflug/Urlaub vorschlagen.
+- [Metadaten] Ereignisse ohne GPS: Fotoserien innerhalb weniger Stunden.
+- [Metadaten] Messenger-Bilder sicher erkennen (fehlende Kamera-Daten +
+  Namensmuster wie IMG-20240101-WA0001).
+- [Metadaten] Eigene/fremde Fotos über das Kameramodell; Selfies über die
+  Frontkamera.
+- [Metadaten] Serienbilder zusammenfassen, bestes Bild behalten anbieten.
+- [Metadaten] Falsche Kamerazeit erkennen (z. B. 01.01.2000) und nachfragen.
+- [Duplikate] Ähnliche Duplikate: verkleinerte/neu gespeicherte Kopien
+  (z. B. per WhatsApp) über Aufnahmezeit und Bildähnlichkeit; Original
+  zum Behalten vorschlagen.
+- [Metadaten] Videos nach Aufnahmedatum (und Ort) aus den Video-Metadaten.
+- [Metadaten] Dokumente: Erstellungsdatum/Titel/Erzeuger aus PDF und Office
+  für das Jahr im Zielordner; Scanner-App als Erzeuger = Scan.
+- [Metadaten] Musik nach Interpret/Album aus den Tags (Musik\Interpret\Album).
+- [Datenschutz] Fotos mit genauem Standort anzeigen; optional Kopie ohne
+  Standort zum Weitergeben.
 - [später] Suche bei mehreren Millionen Dateien: Vergleichs-Kandidaten
   seitenweise aus der Datenbank lesen (Arbeitsspeicher, siehe MESSUNGEN).
 - [später] Sortier-Vorschau bei mehreren Millionen Dateien ordnerweise.
