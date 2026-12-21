@@ -110,6 +110,7 @@ fn main() {
         leere_ordner_entfernen: false,
         datenbank: db.clone(),
         ausschluss_ordner: vec![],
+        musik_nach_interpret: true,
     };
     let t = Instant::now();
     let p = kern::sortieren::planen(&sopt, &abbruch, &mut |_| {}).expect("Plan");

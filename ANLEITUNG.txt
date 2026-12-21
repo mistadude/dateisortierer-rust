@@ -1,0 +1,113 @@
+DATEISORTIERER – ANLEITUNG FÜR DEN ERSTEN START
+================================================
+Diese Anleitung führt Schritt für Schritt durch Herunterladen, Starten
+und den ersten Durchlauf. Alles Weitere steht in LIESMICH.txt.
+
+Wichtig vorweg: Das Programm löscht nie etwas, ohne zu fragen. Duplikate
+kommen zuerst in eine Quarantäne und lassen sich zurückholen; Sortieren
+und Themen lassen sich über "Verlauf" rückgängig machen. Trotzdem: Für
+den ersten Versuch bitte eine KOPIE einiger Ordner verwenden.
+
+
+1. HERUNTERLADEN
+----------------
+Auf der GitHub-Seite des Projekts rechts auf "Releases" klicken und die
+neueste Version öffnen. Dort liegen:
+  Dateisortierer-windows.zip     – Programm für Windows 10/11
+  Dateisortierer-linux.tar.gz    – Programm für Linux (z. B. Linux Mint)
+  Dateisortierer-modelle.zip     – KI-Modelle (etwa 0,8 GB, freiwillig)
+Die Modelle brauchst du nur einmal. Bei einem Update genügt es, das
+Programm neu herunterzuladen – der Ordner "modelle" bleibt.
+
+
+2. ENTPACKEN
+------------
+Windows:
+  - Rechtsklick auf Dateisortierer-windows.zip -> "Alle extrahieren ..."
+  - Als Ziel z. B. "C:\Programme-portabel" oder "Dokumente" wählen.
+  - Es entsteht ein Ordner "Dateisortierer" mit Dateisortierer.exe,
+    LIESMICH.txt, ANLEITUNG.txt und LIZENZEN.txt.
+Linux Mint:
+  - Doppelklick auf Dateisortierer-linux.tar.gz -> "Entpacken".
+  - Es entsteht ein Ordner "Dateisortierer" mit der Datei
+    "dateisortierer".
+
+Bei einem Update: den alten Ordner "Dateisortierer" NICHT löschen,
+sondern die neue Programmdatei darüber kopieren (Dateien ersetzen).
+Einstellungen und gespeicherte Ergebnisse bleiben erhalten.
+
+
+3. KI-MODELLE (FREIWILLIG)
+--------------------------
+Ohne Modelle funktioniert alles außer der Bilderkennung; die KI nutzt
+dann nur Kamera-Daten, Dateinamen und Stichwörter.
+  - Dateisortierer-modelle.zip genauso entpacken, und zwar IN den Ordner
+    "Dateisortierer".
+  - Danach muss es so aussehen:
+        Dateisortierer\
+          Dateisortierer.exe        (Linux: dateisortierer)
+          modelle\
+            modelle.json
+            siglip2-base\ ...
+            ocrs\ ...
+  - Liegt "modelle" eine Ebene zu tief (modelle\modelle\...), den inneren
+    Ordner eine Ebene nach oben verschieben.
+  - Ob alles passt, zeigt das Programm unter "Einstellungen" -> "KI (Themen mit KI)".
+
+
+4. STARTEN
+----------
+Windows:
+  - Doppelklick auf Dateisortierer.exe.
+  - Beim ersten Start meldet Windows evtl. "Der Computer wurde durch
+    Windows geschützt" (das Programm ist nicht signiert). Auf "Weitere
+    Informationen" klicken, dann "Trotzdem ausführen". Das ist nur beim
+    ersten Mal nötig.
+Linux Mint:
+  - Rechtsklick auf "dateisortierer" -> "Eigenschaften" -> "Rechte" ->
+    Häkchen bei "Datei als Programm ausführen". Dann Doppelklick.
+  - Alternativ im Terminal im Ordner "Dateisortierer":
+        chmod +x dateisortierer
+        ./dateisortierer
+  - USB-Festplatten mit NTFS: vor dem Start einmal im Dateimanager
+    öffnen, damit sie eingehängt sind.
+
+
+5. DER ERSTE DURCHLAUF
+----------------------
+a) Ordner wählen: "Ordner hinzufügen ..." und den Testordner auswählen
+   (oder den Pfad eintippen und Eingabetaste drücken).
+b) "Duplikate suchen" klicken. Der Fortschritt wird angezeigt; Abbrechen
+   ist jederzeit möglich, beim nächsten Mal geht es weiter.
+c) Im Ergebnis siehst du Gruppen gleicher Dateien. Je Gruppe ist eine
+   Datei zum Behalten vorgeschlagen. "Ausgewählte Duplikate in die
+   Quarantäne ..." zeigt
+   zuerst eine Vorschau; erst nach "Jetzt verschieben" passiert etwas.
+d) Zurück auf der Startseite: "Dateien sortieren ..." -> Ziel wählen ->
+   "Vorschau erstellen". In der Vorschau mit "Ordner" ansehen, wie es
+   danach aussieht. Dann ausführen.
+e) Danach fragt das Programm, ob zusätzlich mit der KI nach Themen
+   geordnet werden soll. Themen ankreuzen, eigene hinzufügen, starten.
+   Was die KI nicht sicher weiß, fragt sie mit Vorschaubildern nach.
+f) Gefällt etwas nicht: "Verlauf ..." -> "Rückgängig machen".
+   Duplikate zurückholen: "Quarantäne verwalten ..." -> "Zurückholen ...".
+
+
+6. QUARANTÄNE LEEREN
+--------------------
+Die Startseite zeigt, wie viel in der Quarantäne liegt. Wenn nach einiger
+Zeit nichts fehlt: "Quarantäne verwalten ..." -> "Endgültig löschen ...".
+Erst dann wird Platz frei.
+
+
+7. HILFE BEI PROBLEMEN
+----------------------
+- Schrift zu klein: Strg und + (oder Einstellungen -> Schriftgröße).
+- Programm startet nicht (Windows): ZIP wirklich entpackt? Aus dem ZIP
+  heraus gestartete Programme können nicht richtig arbeiten.
+- Programm startet nicht (Linux): Recht "ausführbar" gesetzt (Schritt 4)?
+- Etwas ging schief: Einstellungen -> "Protokoll öffnen". Die Datei
+  protokoll.txt (und ggf. absturz.txt) bei einer Rückmeldung mitschicken.
+- Datenbank beschädigt (Meldung beim Start): "Sicherung zurückholen"
+  wählen. Es gehen höchstens die Ergebnisse eines Tages verloren – deine
+  Dateien selbst sind davon nie betroffen.

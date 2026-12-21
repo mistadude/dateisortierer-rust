@@ -7,8 +7,10 @@
 
 pub mod analyse;
 pub mod bild;
+pub mod ereignisse;
 pub mod modelle;
 pub mod ocr;
+pub mod orte;
 pub mod regeln;
 /// Sprachmodell (Qwen über llama.cpp) – seit 0.7 abgeschaltet, nur mit
 /// dem Merkmal "sprachmodell" übersetzt.
@@ -20,4 +22,4 @@ pub mod thema;
 pub use analyse::{
     analysieren, gruppieren, planen, themen_planen, zuordnen, Gruppe, GruppenArt, KiErgebnis, KiOptionen,
 };
-pub use thema::{Befund, Thema};
+pub use thema::{Befund, Katalog, Thema, ThemaDef};

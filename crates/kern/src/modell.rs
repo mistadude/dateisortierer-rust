@@ -76,7 +76,7 @@ pub struct Fehler {
 }
 
 /// Ergebnis eines Durchlaufs.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Ergebnis {
     pub quellen: Vec<PathBuf>,
     pub dateien_gesamt: u64,
@@ -123,6 +123,10 @@ pub enum Phase {
     KiSprache,
     /// KI: Texterkennung (OCR) [F35]
     KiText,
+    /// Ähnliche Fotos und Serienbilder (0.8)
+    Aehnlich,
+    /// Standort-Prüfung (0.8)
+    Standort,
 }
 
 impl Phase {
@@ -138,6 +142,8 @@ impl Phase {
             Phase::KiBild => "KI: Bilder prüfen (Bildmodell)",
             Phase::KiSprache => "KI: unklare Dateien prüfen (Sprachmodell)",
             Phase::KiText => "KI: Text in Dokument-Fotos und Scans lesen (Texterkennung)",
+            Phase::Aehnlich => "Ähnliche Fotos: Bilder vergleichen",
+            Phase::Standort => "Standort-Prüfung: Fotos und Videos lesen",
         }
     }
 }

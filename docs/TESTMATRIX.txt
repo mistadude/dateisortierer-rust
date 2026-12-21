@@ -1,0 +1,83 @@
+TESTMATRIX – Handtests vor Version 1.0 (M7)
+============================================
+Stand: 21.12.2026, Programmversion 0.8 (Release-Kandidat)
+Anforderungen: ANFORDERUNGEN.txt 1.5 (N16: Windows 11 und Linux Mint,
+interne Festplatte und USB-Festplatten in NTFS und exFAT)
+
+Automatisch geprüft (bei jedem Bau auf GitHub, Windows und Linux):
+Kern, Datenbank, Plattform, KI-Regeln, Oberfläche (egui_kittest),
+KI mit echten Modellen (Linux immer, Windows aus dem Zwischenspeicher).
+Diese Liste deckt ab, was nur von Hand geht.
+
+Eintragen: OK / FEHLER (mit kurzer Notiz) / - (nicht getestet)
+
+A. SYSTEME UND LAUFWERKE
+                                    Win 11   Win 10   Mint
+A1 Programm startet (Doppelklick)   [    ]   [    ]   [    ]
+A2 SmartScreen-Hinweis wie in der
+   Anleitung beschrieben            [    ]   [    ]    -
+A3 Interne Platte (NTFS bzw. ext4)  [    ]   [    ]   [    ]
+A4 USB-Festplatte NTFS              [    ]   [    ]   [    ]
+A5 USB-Festplatte exFAT             [    ]   [    ]   [    ]
+A6 USB-Stick FAT32 (nur Ziel/Quelle)[    ]   [    ]   [    ]
+A7 Ordner mit Umlauten/Sonderzeichen[    ]   [    ]   [    ]
+A8 Pfade über 260 Zeichen           [    ]   [    ]    -
+A9 OneDrive-Ordner (nur online
+   verfügbare Dateien)              [    ]   [    ]    -
+
+B. DUPLIKATE (je System einmal)
+B1 Suche, Abbruch, Fortsetzen        [    ]
+B2 Erneute Suche nur Neues (schnell) [    ]
+B3 Quarantäne: Vorschau, verschieben, zurückholen   [    ]
+B4 Quarantäne an anderem Computer zurückholen       [    ]
+B5 USB-Kabel während des Verschiebens ziehen ->
+   nach Neustart sauber aufgeräumt                   [    ]
+B6 Quarantäne-Erinnerung auf der Startseite          [    ]
+
+C. SORTIEREN
+C1 Fotos nach Aufnahmedatum (JPEG, HEIC, RAW)        [    ]
+C2 Videos nach Aufnahmedatum (Handy-MP4/MOV)         [    ]
+C3 Dokumente nach Erstelldatum (PDF, DOCX)           [    ]
+C4 Musik nach Interpret/Album (MP3, FLAC, M4A)       [    ]
+C5 Falsche Kamerazeit (01.01.2000) wird gemeldet     [    ]
+C6 Vorschau: Suche, Filter, Ordneransicht            [    ]
+C7 Kopieren statt Verschieben; leere Ordner entfernen[    ]
+C8 Rückgängig über "Verlauf"                         [    ]
+
+D. KI (mit Modellordner; Testsatz 200-300 Fotos, ca. 50 Dokumente)
+D1 Modelle werden erkannt (Einstellungen -> KI)      [    ]
+D2 Themenauswahl, eigenes Thema anlegen/entfernen    [    ]
+D3 Screenshots / Messenger-Bilder korrekt            [    ]  Trefferquote: ____
+D4 Dokument-Fotos und Scan-PDFs (Texterkennung)      [    ]  Trefferquote: ____
+D5 Dokument-Themen (Rechnung, Vertrag, Versicherung,
+   Bank, Steuer, Arbeit, Gesundheit)                 [    ]  Trefferquote: ____
+D6 Rückfrage: Vorschaubilder an-/abwählen, lernt mit [    ]  Anzahl Fragen: ____
+D7 Reisen/Ereignisse: Vorschlag, Umbenennen, Ablehnen[    ]
+D8 Abbruch und Fortsetzen der KI                     [    ]
+D9 Dauer für den Testsatz                            ______ Minuten
+D10 Ohne Modellordner: Hinweis, Rest funktioniert    [    ]
+D11 Laptop mit 8 GB: kein Speicherproblem            [    ]
+
+E. WERKZEUGE
+E1 Ähnliche Fotos: WhatsApp-Kopie neben Original     [    ]
+E2 Serienbilder: schärfstes vorgeschlagen            [    ]
+E3 Standort-Prüfung: Liste mit Ortsnamen             [    ]
+E4 Kopie ohne Standort (in Bildbetrachter prüfen:
+   keine GPS-Daten mehr, Original unverändert)       [    ]
+
+F. BETRIEB UND BEDIENUNG
+F1 Darstellung hell/dunkel/System                    [    ]
+F2 Schriftgröße (Regler und Strg +/-/0) bleibt nach Neustart [    ]
+F3 Bedienung nur mit Tastatur (Tab, Leertaste, Esc)  [    ]
+F4 Protokoll öffnen, Datenordner öffnen              [    ]
+F5 Datenbank verkleinern; Sicherung zurückholen      [    ]
+F6 Langer Lauf (> 30 min): Computer geht nicht in den
+   Ruhezustand                                       [    ]
+F7 Datenbank im Programmordner (USB-Stick-Betrieb)   [    ]
+
+G. LEISTUNG (Werte in MESSUNGEN.txt eintragen)
+G1 Interne SSD, viele Dateien: Dauer Suche  ______
+G2 USB-Festplatte: Dauer Suche              ______
+G3 Erneute Suche ohne Änderungen            ______
+
+Ergebnis: Freigabe für 1.0  [ ] ja   [ ] nein, offen: ______________

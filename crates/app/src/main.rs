@@ -20,6 +20,14 @@ fn main() -> eframe::Result<()> {
     if let Ok(exe) = std::env::current_exe() {
         ki::text::hilfsprogramm_setzen(exe);
     }
+    // Abstürze ins Protokoll schreiben (0.8)
+    plattform::protokoll::absturz_melden(env!("CARGO_PKG_VERSION"));
+    plattform::protokoll::info(&format!(
+        "Start: Version {}, {} {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
     let optionen = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Dateisortierer")

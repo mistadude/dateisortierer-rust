@@ -2,12 +2,14 @@
 //!
 //! 1. Dateien sammeln (Fotos und Dokumente; HEIC/RAW übersprungen, E2).
 //! 2. Gespeicherte Ergebnisse und Entscheidungen wiederverwenden [F26].
-//! 3. Regeln: Kamera-Daten, Namen, Stichwörter DE/EN im Dokumenttext.
-//! 4. Bildmodell für alle Bilder (Art des Bildes + Bildmerkmale).
+//! 3. Regeln: Kamera-Daten, Namen (Screenshot, Messenger), Stichwörter
+//!    DE/EN im Dokumenttext je gewähltem Dokument-Thema.
+//! 4. Bildmodell für alle Bilder (Art des Bildes, eigene Foto-Themen,
+//!    Bildmerkmale) – Bilder werden parallel vorbereitet.
 //! 5. Texterkennung für Dokument-Fotos und eingescannte PDFs.
 //! 6. Gelernte Beispiele des Nutzers auf ähnliche Bilder übertragen.
-//! 7. Was unklar bleibt, kommt in die Rückfrage (Gruppen ähnlicher Bilder
-//!    mit Vorschaubildern) – oder bleibt liegen.
+//! 7. Reisen und Ereignisse aus Aufnahmezeit und -ort vorschlagen.
+//! 8. Was unklar bleibt, kommt in die Rückfrage – oder bleibt liegen.
 //!
 //! Jedes Ergebnis wird sofort gespeichert. Danach entsteht ein Plan
 //! (Vorschau); verschoben wird erst nach Bestätigung [F25].
@@ -23,11 +25,12 @@ use kern::{Fehler, Fehlschlag, Fortschritt, Phase};
 use walkdir::WalkDir;
 
 use crate::bild::{self, Bildmodell, Urteil};
+use crate::ereignisse::{self, Ereignis};
 use crate::modelle::{self, Modell};
 use crate::ocr::Texterkennung;
 use crate::regeln::{self, Art, Bildmerkmale, DokumentRegel};
 use crate::text;
-use crate::thema::{Befund, Thema, ALLE, SCHWELLE};
+use crate::thema::{self, Befund, Katalog, Thema, DOKUMENTFOTOS, SCHWELLE};
 
 /// Ab dieser Ähnlichkeit gilt eine Zuordnung des Nutzers auch für ein
 /// anderes Bild (Bildmerkmale, −1 … 1). Wird mit dem Testsatz abgestimmt.
@@ -36,6 +39,11 @@ pub const AEHNLICH: f32 = 0.85;
 pub const GRUPPE: f32 = 0.80;
 /// Höchstzahl Dateien je Gruppe in der Rückfrage.
 pub const GRUPPE_MAX: usize = 60;
+/// Ordner für Reisen und Ereignisse (unter Fotos).
+pub const EREIGNIS_ORDNER: &str = "Reisen und Ereignisse";
+
+/// Aufnahmezeit und -ort einer Datei
+type ZeitOrt = (Option<chrono::NaiveDateTime>, Option<(f64, f64)>);
 
 /// Kennung für Entscheidungen des Nutzers in der Datenbank.
 pub const NUTZER: &str = "nutzer";
@@ -52,6 +60,10 @@ pub struct KiOptionen {
     pub ausschluss_ordner: Vec<PathBuf>,
     /// Fotos nach Aufnahmedatum einordnen (wie beim Sortieren).
     pub aufnahmedatum: bool,
+    /// Gewählte Themen.
+    pub katalog: Katalog,
+    /// Reisen und Ereignisse vorschlagen.
+    pub ereignisse: bool,
 }
 
 /// Ergebnis für eine Datei.
@@ -62,7 +74,8 @@ pub struct DateiBefund {
     pub groesse: u64,
     pub mtime_ns: i64,
     pub befund: Befund,
-    /// Bildmerkmale (normiert) – für Gruppen und Übertragung [F34]
+    /// Bildmerkmale (normiert) – nur für offene Dateien gespeichert
+    /// (Gruppen und Übertragung, F34), sonst None (Speicher sparen).
     pub merkmal: Option<Vec<f32>>,
     /// In der Rückfrage anbieten?
     pub fragen: bool,
@@ -72,6 +85,14 @@ impl DateiBefund {
     pub fn ist_bild(&self) -> bool {
         regeln::art(&self.pfad) == Art::Bild
     }
+}
+
+/// Vorschlag einer Reise / eines Ereignisses mit der Antwort des Nutzers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EreignisVorschlag {
+    pub ereignis: Ereignis,
+    /// Bestätigt mit diesem Namen (None = nicht zusammenfassen)
+    pub angenommen: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -86,6 +107,10 @@ pub struct KiErgebnis {
     pub uebertragen: u64,
     /// Hinweise zu Modellen (nicht gefunden, beschädigt …)
     pub warnungen: Vec<String>,
+    /// Die Themen dieses Laufs
+    pub katalog: Katalog,
+    /// Vorschläge für Reisen und Ereignisse
+    pub ereignisse: Vec<EreignisVorschlag>,
 }
 
 struct Kandidat {
@@ -100,9 +125,14 @@ fn name_bytes(p: &Path) -> Vec<u8> {
     p.file_name().map(|n| n.to_string_lossy().as_bytes().to_vec()).unwrap_or_default()
 }
 
-/// Zielordner der Themen unter `basis` – werden nicht erneut durchsucht.
-pub fn themenordner(basis: &Path) -> Vec<PathBuf> {
-    ALLE.iter().filter_map(|t| t.ordner(basis)).collect()
+/// Bereits sortierte Themen- und Ereignisordner unter `basis` – werden nicht
+/// erneut durchsucht (alle vorgeschlagenen, die gewählten eigenen und die
+/// "Eigene Fotos" aus Version 0.6/0.7).
+pub fn themenordner(basis: &Path, kat: &Katalog) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = thema::eingebaute().iter().chain(kat.themen.iter()).map(|d| d.ordner(basis)).collect();
+    v.push(basis.join("Fotos").join(EREIGNIS_ORDNER));
+    v.push(basis.join("Fotos").join("Eigene Fotos"));
+    v
 }
 
 fn sammeln(
@@ -116,7 +146,7 @@ fn sammeln(
     let mut letzte = Instant::now() - Duration::from_secs(1);
     for basis in &opt.ordner {
         let basis = plattform::normalisieren(basis).unwrap_or_else(|_| basis.clone());
-        let ausnahmen = themenordner(&basis);
+        let ausnahmen = themenordner(&basis, &opt.katalog);
         let mut it = WalkDir::new(&basis).follow_links(false).into_iter();
         while let Some(e) = it.next() {
             let Ok(e) = e else { continue };
@@ -151,14 +181,7 @@ fn sammeln(
             }
             if letzte.elapsed() >= Duration::from_millis(100) {
                 letzte = Instant::now();
-                melde(Fortschritt {
-                    phase: Phase::KiRegeln,
-                    dateien_erledigt: 0,
-                    dateien_gesamt: 0,
-                    bytes_erledigt: 0,
-                    bytes_gesamt: 0,
-                    aktuell: Some(e.path().to_path_buf()),
-                });
+                melden(melde, Phase::KiRegeln, 0, 0, Some(e.path()));
             }
             liste.push(Kandidat {
                 pfad: e.path().to_path_buf(),
@@ -186,9 +209,23 @@ fn melden(melde: &mut dyn FnMut(Fortschritt), phase: Phase, erledigt: usize, ges
 /// Was nach einer Stufe noch zu tun ist.
 enum Offen {
     /// Bild: wartet auf das Bildmodell
-    Bild(Bildmerkmale),
+    Bild(Box<Bildmerkmale>),
     /// Dokument-Foto oder Scan-PDF: wartet auf die Texterkennung
     Text { ersatz: Befund },
+}
+
+/// Bilder parallel vorbereiten (öffnen, verkleinern) – das ist der
+/// langsamste Schritt der Bildanalyse.
+fn vorbereiten_parallel(pfade: &[&Path]) -> Vec<Result<Vec<f32>, String>> {
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
+    let teile: Vec<&[&Path]> = pfade.chunks(pfade.len().div_ceil(n).max(1)).collect();
+    std::thread::scope(|s| {
+        let griffe: Vec<_> = teile
+            .iter()
+            .map(|t| s.spawn(move || t.iter().map(|p| Bildmodell::vorbereiten(p)).collect::<Vec<_>>()))
+            .collect();
+        griffe.into_iter().flat_map(|g| g.join().unwrap_or_default()).collect()
+    })
 }
 
 /// Die gesamte Analyse.
@@ -197,10 +234,12 @@ pub fn analysieren(
     abbruch: &AtomicBool,
     melde: &mut dyn FnMut(Fortschritt),
 ) -> Result<KiErgebnis, Fehlschlag> {
-    let mut erg = KiErgebnis::default();
+    let kat = &opt.katalog;
+    let mut erg = KiErgebnis { katalog: kat.clone(), ..Default::default() };
     let db = datenbank::Datenbank::oeffnen(&opt.datenbank)?;
     let cache = opt.datenbank.parent().map(|p| p.join("ki_cache"));
     let abgebrochen = || abbruch.load(Ordering::Relaxed);
+    let signatur = kat.signatur();
 
     // Modelle ermitteln
     let ordner = opt.modellordner.clone().or_else(modelle::ordner);
@@ -223,6 +262,7 @@ pub fn analysieren(
     let n = kandidaten.len();
     let mut befunde: Vec<Option<Befund>> = vec![None; n];
     let mut merkmale: Vec<Option<Vec<f32>>> = vec![None; n];
+    let mut zeiten: Vec<ZeitOrt> = vec![(None, None); n];
     let mut fragen: Vec<bool> = vec![false; n];
     let mut vom_nutzer: Vec<bool> = vec![false; n];
     let mut offen: Vec<(usize, Offen)> = Vec::new();
@@ -238,23 +278,33 @@ pub fn analysieren(
             melden(melde, Phase::KiRegeln, i, n, Some(&k.pfad));
         }
         if let Some(e) = db.ki_ergebnis(&name_bytes(&k.pfad), k.groesse, k.mtime_ns)? {
-            let thema = Thema::aus_kennung(&e.thema).unwrap_or(Thema::Unklar);
-            // Unklare Ergebnisse werden neu geprüft (neue Beispiele, neue
-            // Modelle); Entscheidungen des Nutzers bleiben.
-            if thema != Thema::Unklar || e.modell == NUTZER || e.modell == BEISPIEL {
+            let thema = Thema::neu(&e.thema);
+            let gueltig = thema.bleibt() || kat.hat(thema.kennung());
+            // Entscheidungen des Nutzers bleiben; sonst nur Ergebnisse mit
+            // denselben Themen, und unklare werden neu geprüft.
+            let nutzer = e.modell == NUTZER || e.modell == BEISPIEL;
+            if gueltig && (nutzer || (e.modell == signatur && !thema.ist_unklar())) {
                 erg.wiederverwendet += 1;
                 vom_nutzer[i] = e.modell == NUTZER;
+                if opt.ereignisse && k.art == Art::Bild {
+                    let a = kern::metadaten::aufnahme(&k.pfad);
+                    zeiten[i] = (a.zeit, a.ort);
+                }
                 befunde[i] =
                     Some(Befund::neu(thema, e.sicherheit as f32, e.stufe as u8, format!("{} (gespeichert)", e.grund)));
                 continue;
             }
         }
         match k.art {
-            Art::Bild => offen.push((i, Offen::Bild(regeln::bildmerkmale(&k.pfad)))),
+            Art::Bild => {
+                let m = regeln::bildmerkmale(&k.pfad);
+                zeiten[i] = (m.aufnahme.zeit, m.aufnahme.ort);
+                offen.push((i, Offen::Bild(Box::new(m))));
+            }
             Art::Dokument => {
                 let name = k.pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 match text::lesen(&k.pfad) {
-                    Some(t) if regeln::text_brauchbar(&t) => match regeln::dokument(&t, &name) {
+                    Some(t) if regeln::text_brauchbar(&t) => match regeln::dokument(&t, &name, kat) {
                         DokumentRegel::Fertig(b) => befunde[i] = Some(b),
                         DokumentRegel::Unsicher(b) => {
                             befunde[i] = Some(b);
@@ -272,7 +322,7 @@ pub fn analysieren(
             _ => {}
         }
         if let Some(b) = &befunde[i] {
-            speichern(&db, k, b, "")?;
+            speichern(&db, k, b, &signatur)?;
         }
     }
 
@@ -282,12 +332,14 @@ pub fn analysieren(
     if !bilder.is_empty() {
         if let Some(m) = &bildmodell {
             melden(melde, Phase::KiBild, 0, bilder.len(), None);
+            let eigene: Vec<Vec<String>> = kat.eigene_fotothemen().map(|d| d.beschreibungen.clone()).collect();
             match modelle::pruefen(m, Some(&db)).and_then(|_| {
                 Bildmodell::laden(
                     &m.datei("gewichte").unwrap_or_default(),
                     &m.datei("tokenizer").unwrap_or_default(),
                     &m.datei("konfiguration").unwrap_or_default(),
                     cache.as_deref(),
+                    &eigene,
                 )
             }) {
                 Ok(b) => modell2 = Some(b),
@@ -295,30 +347,31 @@ pub fn analysieren(
             }
         }
     }
-    const PAKET: usize = 8;
-    for (nr, paket) in bilder.chunks(PAKET).enumerate() {
+    let paket = 2 * std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(4, 8);
+    for (nr, teil) in bilder.chunks(paket).enumerate() {
         if abgebrochen() {
             return Err(Fehlschlag::Abgebrochen);
         }
-        melden(melde, Phase::KiBild, nr * PAKET, bilder.len(), Some(&kandidaten[offen[paket[0]].0].pfad));
+        melden(melde, Phase::KiBild, nr * paket, bilder.len(), Some(&kandidaten[offen[teil[0]].0].pfad));
         let mut daten = Vec::new();
         let mut zu: Vec<usize> = Vec::new();
-        for &j in paket {
-            let i = offen[j].0;
-            if modell2.is_none() {
-                zu.push(j);
-                continue;
-            }
-            match Bildmodell::vorbereiten(&kandidaten[i].pfad) {
-                Ok(d) => {
-                    daten.push(d);
-                    zu.push(j);
+        if modell2.is_some() {
+            let pfade: Vec<&Path> = teil.iter().map(|&j| kandidaten[offen[j].0].pfad.as_path()).collect();
+            for (&j, r) in teil.iter().zip(vorbereiten_parallel(&pfade)) {
+                let i = offen[j].0;
+                match r {
+                    Ok(d) => {
+                        daten.push(d);
+                        zu.push(j);
+                    }
+                    Err(e) => {
+                        erg.hinweise.push(Fehler { pfad: kandidaten[i].pfad.clone(), meldung: e });
+                        befunde[i] = Some(Befund::unklar(2, "Bild nicht lesbar"));
+                    }
                 }
-                Err(e) => {
-                    erg.hinweise.push(Fehler { pfad: kandidaten[i].pfad.clone(), meldung: e });
-                    befunde[i] = Some(Befund::unklar(2, "Bild nicht lesbar"));
-                }
             }
+        } else {
+            zu.extend_from_slice(teil);
         }
         let werte: Vec<Option<(bild::Anteile, Vec<f32>)>> = match &modell2 {
             Some(m) => match m.bewerten(&daten) {
@@ -337,9 +390,9 @@ pub fn analysieren(
             let urteil = match w {
                 Some((a, merkmal)) => {
                     merkmale[i] = Some(merkmal);
-                    bild::zusammenfuehren(m, &a)
+                    bild::zusammenfuehren(m, &a, kat)
                 }
-                None => match regeln::bild_ohne_modell(m) {
+                None => match regeln::bild_ohne_modell(m, kat) {
                     Some(b) => Urteil::Fertig(b),
                     None => Urteil::Offen(Befund::unklar(1, "ohne Bildmodell nicht erkennbar")),
                 },
@@ -353,7 +406,7 @@ pub fn analysieren(
                 }
             }
             if let Some(b) = &befunde[i] {
-                speichern(&db, &kandidaten[i], b, "")?;
+                speichern(&db, &kandidaten[i], b, &signatur)?;
             }
         }
     }
@@ -393,45 +446,47 @@ pub fn analysieren(
         });
         let name = k.pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let b = match gelesen {
-            Some(Ok(t)) if regeln::text_brauchbar(&t) => match regeln::dokument(&t, &name) {
-                DokumentRegel::Fertig(b) if b.thema != Thema::Unklar => {
+            Some(Ok(t)) if regeln::text_brauchbar(&t) => match regeln::dokument(&t, &name, kat) {
+                DokumentRegel::Fertig(b) if !b.thema.ist_unklar() => {
                     Befund { stufe: 2, grund: format!("Texterkennung: {}", b.grund), ..b }
                 }
-                // Text gelesen, aber weder eindeutig Rechnung noch Vertrag
+                DokumentRegel::Fertig(b) if regeln::art(&k.pfad) == Art::Bild && kat.hat(DOKUMENTFOTOS) => {
+                    // Text gelesen, aber kein Dokument-Thema: Dokument-Foto
+                    Befund::neu(Thema::neu(DOKUMENTFOTOS), 0.8, 2, format!("Texterkennung: {}", b.grund))
+                }
                 DokumentRegel::Fertig(b) | DokumentRegel::Unsicher(b) => {
                     fragen[i] = true;
-                    if ersatz.thema != Thema::Unklar {
-                        ersatz.clone()
-                    } else {
-                        Befund { stufe: 2, grund: format!("Texterkennung: {}", b.grund), ..b }
-                    }
+                    Befund { stufe: 2, grund: format!("Texterkennung: {}", b.grund), ..b }
                 }
             },
             Some(Err(e)) => {
                 erg.hinweise.push(Fehler { pfad: k.pfad.clone(), meldung: e });
-                fragen[i] = true;
+                fragen[i] = ersatz.thema.ist_unklar();
                 ersatz.clone()
             }
             _ => {
-                fragen[i] = true;
+                fragen[i] = ersatz.thema.ist_unklar();
                 ersatz.clone()
             }
         };
-        speichern(&db, k, &b, "")?;
+        speichern(&db, k, &b, &signatur)?;
         befunde[i] = Some(b);
     }
     drop(ocr);
 
     // Gelernte Beispiele übertragen [F34]
-    let beispiele = db.ki_beispiele()?;
+    let beispiele: Vec<(Vec<f32>, String)> =
+        db.ki_beispiele()?.into_iter().filter(|(_, t)| Thema::neu(t).bleibt() || kat.hat(t)).collect();
     if !beispiele.is_empty() {
         for i in 0..n {
             let Some(m) = &merkmale[i] else { continue };
-            if befunde[i].as_ref().is_some_and(|b| b.thema != Thema::Unklar) {
+            // nur unsichere und eigene Fotos ohne Thema (dort lernt die KI eigene Themen)
+            let b = befunde[i].as_ref();
+            if !(fragen[i] || b.is_some_and(|b| b.thema == Thema::foto())) {
                 continue;
             }
             if let Some((thema, a)) = bestes_beispiel(m, &beispiele) {
-                let b = uebertragen_befund(thema, a);
+                let b = uebertragen_befund(&thema, a, kat);
                 speichern(&db, &kandidaten[i], &b, BEISPIEL)?;
                 befunde[i] = Some(b);
                 fragen[i] = false;
@@ -441,18 +496,31 @@ pub fn analysieren(
     }
 
     melden(melde, Phase::KiText, n, n, None);
+    let mut fuer_ereignisse = Vec::new();
     for (i, k) in kandidaten.into_iter().enumerate() {
         let befund = befunde[i].take().unwrap_or_else(|| Befund::unklar(1, "nicht geprüft"));
-        let frage = fragen[i] && befund.thema == Thema::Unklar && !vom_nutzer[i];
+        let frage = fragen[i] && !vom_nutzer[i] && (befund.thema.bleibt() || befund.sicherheit < SCHWELLE);
+        // Ereignisse: eigene Fotos (auch mit eigenem Thema / Selfies), keine Störer
+        let stoerer = [thema::SCREENSHOTS, thema::MESSENGER, DOKUMENTFOTOS].contains(&befund.thema.kennung())
+            || kat.def(&befund.thema).is_some_and(|d| d.art == thema::Art::Dokument);
+        if let (Some(z), false, true) = (zeiten[i].0, stoerer, k.art == Art::Bild) {
+            fuer_ereignisse.push(ereignisse::Aufnahme { index: i, zeit: z, ort: zeiten[i].1 });
+        }
         erg.dateien.push(DateiBefund {
             pfad: k.pfad,
             basis: k.basis,
             groesse: k.groesse,
             mtime_ns: k.mtime_ns,
             befund,
-            merkmal: merkmale[i].take(),
+            merkmal: if frage { merkmale[i].take() } else { None },
             fragen: frage,
         });
+    }
+    if opt.ereignisse {
+        erg.ereignisse = ereignisse::erkennen(&fuer_ereignisse)
+            .into_iter()
+            .map(|e| EreignisVorschlag { ereignis: e, angenommen: None })
+            .collect();
     }
     Ok(erg)
 }
@@ -462,17 +530,27 @@ fn bestes_beispiel(m: &[f32], beispiele: &[(Vec<f32>, String)]) -> Option<(Thema
     beispiele
         .iter()
         .filter(|(b, _)| b.len() == m.len())
-        .map(|(b, t)| (Thema::aus_kennung(t).unwrap_or(Thema::Unklar), bild::aehnlichkeit(m, b)))
+        .map(|(b, t)| (Thema::neu(t), bild::aehnlichkeit(m, b)))
         .filter(|(_, a)| *a >= AEHNLICH)
         .max_by(|x, y| x.1.total_cmp(&y.1))
 }
 
-fn uebertragen_befund(thema: Thema, aehnlichkeit: f32) -> Befund {
+fn uebertragen_befund(thema: &Thema, aehnlichkeit: f32, kat: &Katalog) -> Befund {
     let pz = (aehnlichkeit * 100.0).round() as u32;
-    if thema == Thema::Unklar {
-        Befund::unklar(2, format!("ähnlich wie ein Bild, das du als „nichts davon“ markiert hast ({pz} %)"))
+    if thema.bleibt() {
+        Befund::neu(
+            thema.clone(),
+            0.0,
+            2,
+            format!("ähnlich wie ein Bild, das du als „bleibt liegen“ markiert hast ({pz} %)"),
+        )
     } else {
-        Befund::neu(thema, aehnlichkeit.max(SCHWELLE), 2, format!("ähnlich wie ein von dir zugeordnetes Bild ({pz} %)"))
+        Befund::neu(
+            thema.clone(),
+            aehnlichkeit.max(SCHWELLE),
+            2,
+            format!("ähnlich wie ein von dir als „{}“ zugeordnetes Bild ({pz} %)", kat.name(thema)),
+        )
     }
 }
 
@@ -585,35 +663,37 @@ pub fn gruppieren(erg: &KiErgebnis, ausgenommen: &HashSet<usize>) -> Vec<Gruppe>
 }
 
 /// Antwort des Nutzers in der Rückfrage: die gewählten Dateien gehören zu
-/// `thema` (Unklar = „nichts davon“, bleibt liegen). Wird gespeichert und
-/// als Beispiel gemerkt; ähnliche offene Bilder werden mit eingeordnet.
+/// `thema` (unklar/foto = bleibt liegen). Wird gespeichert und als Beispiel
+/// gemerkt; ähnliche offene Bilder werden mit eingeordnet.
 /// Liefert die Anzahl übertragener Dateien.
 pub fn zuordnen(datenbank: &Path, erg: &mut KiErgebnis, auswahl: &[usize], thema: Thema) -> Result<usize, Fehlschlag> {
     let db = datenbank::Datenbank::oeffnen(datenbank)?;
     let mut neue_beispiele: Vec<Vec<f32>> = Vec::new();
     for &i in auswahl {
         let Some(d) = erg.dateien.get_mut(i) else { continue };
-        d.befund = if thema == Thema::Unklar {
-            Befund::unklar(0, "von dir: keins der Themen")
+        d.befund = if thema.bleibt() {
+            Befund::neu(thema.clone(), 0.0, 0, "von dir: bleibt liegen")
         } else {
-            Befund::neu(thema, 1.0, 0, "von dir zugeordnet")
+            Befund::neu(thema.clone(), 1.0, 0, "von dir zugeordnet")
         };
         d.fragen = false;
         speichern_roh(&db, &d.pfad, d.groesse, d.mtime_ns, &d.befund, NUTZER)?;
-        if let Some(m) = &d.merkmal {
-            db.ki_beispiel_speichern(m, thema.kennung())?;
-            neue_beispiele.push(m.clone());
+        if let Some(m) = d.merkmal.take() {
+            db.ki_beispiel_speichern(&m, thema.kennung())?;
+            neue_beispiele.push(m);
         }
     }
     // auf ähnliche offene Bilder übertragen
     let beispiele: Vec<(Vec<f32>, String)> =
         neue_beispiele.into_iter().map(|m| (m, thema.kennung().to_string())).collect();
+    let kat = erg.katalog.clone();
     let mut n = 0;
     for d in erg.dateien.iter_mut().filter(|d| d.fragen) {
         let Some(m) = &d.merkmal else { continue };
         if let Some((t, a)) = bestes_beispiel(m, &beispiele) {
-            d.befund = uebertragen_befund(t, a);
+            d.befund = uebertragen_befund(&t, a, &kat);
             d.fragen = false;
+            d.merkmal = None;
             speichern_roh(&db, &d.pfad, d.groesse, d.mtime_ns, &d.befund, BEISPIEL)?;
             n += 1;
         }
@@ -622,15 +702,20 @@ pub fn zuordnen(datenbank: &Path, erg: &mut KiErgebnis, auswahl: &[usize], thema
     Ok(n)
 }
 
-/// Anzahl je Thema (für Vorschau und Bericht).
+/// Anzahl je Thema (für Vorschau und Bericht); eigene Fotos und unklar am Ende.
 pub fn zaehlen(erg: &KiErgebnis) -> Vec<(Thema, u64)> {
-    let mut v: Vec<(Thema, u64)> = [Thema::Screenshot, Thema::Foto, Thema::Rechnung, Thema::Vertrag, Thema::Unklar]
-        .into_iter()
-        .map(|t| (t, 0))
-        .collect();
+    let mut v: Vec<(Thema, u64)> = erg.katalog.themen.iter().map(|d| (d.thema(), 0)).collect();
+    v.push((Thema::foto(), 0));
+    v.push((Thema::unklar(), 0));
     for d in &erg.dateien {
-        let t = if d.befund.sicherheit >= SCHWELLE { d.befund.thema } else { Thema::Unklar };
+        let t = if d.befund.sicherheit >= SCHWELLE || d.befund.thema == Thema::foto() {
+            d.befund.thema.clone()
+        } else {
+            Thema::unklar()
+        };
         if let Some(x) = v.iter_mut().find(|(a, _)| *a == t) {
+            x.1 += 1;
+        } else if let Some(x) = v.iter_mut().find(|(a, _)| a.ist_unklar()) {
             x.1 += 1;
         }
     }
@@ -639,30 +724,63 @@ pub fn zaehlen(erg: &KiErgebnis) -> Vec<(Thema, u64)> {
 
 /// Plan der Themen-Sortierung (Trockenlauf) [F25].
 pub fn planen(erg: &KiErgebnis, aufnahmedatum: bool) -> Plan {
+    use chrono::Datelike;
+    let kat = &erg.katalog;
     let mut aktionen = Vec::new();
     let mut hinweise = erg.hinweise.clone();
-    let mut verplant: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut verplant: HashSet<String> = HashSet::new();
     let mut zielordner: Vec<PathBuf> = Vec::new();
     let mut basen: Vec<PathBuf> = Vec::new();
-    for d in &erg.dateien {
-        let b = &d.befund;
-        if b.thema == Thema::Unklar || b.sicherheit < SCHWELLE {
-            continue; // unklare Fälle bleiben, wo sie sind
+    // bestätigte Reisen/Ereignisse: Datei -> (Ereignis, Name)
+    let mut in_ereignis: std::collections::HashMap<usize, (&Ereignis, &str)> = Default::default();
+    for v in &erg.ereignisse {
+        if let Some(name) = &v.angenommen {
+            for &i in &v.ereignis.dateien {
+                in_ereignis.insert(i, (&v.ereignis, name.as_str()));
+            }
         }
-        let Some(themenordner) = b.thema.ordner(&d.basis) else { continue };
-        let ist_bild = regeln::art(&d.pfad) == Art::Bild;
-        let datum =
-            (aufnahmedatum && ist_bild).then(|| kern::sortieren::aufnahmedatum(&d.pfad)).flatten().or_else(|| {
-                use chrono::Datelike;
-                let t = chrono::DateTime::from_timestamp_nanos(d.mtime_ns).with_timezone(&chrono::Local);
-                (d.mtime_ns != 0).then(|| (t.year() as u16, t.month() as u8))
-            });
-        let unter = match datum {
-            Some((j, m)) if b.thema.mit_monat() => PathBuf::from(format!("{j:04}")).join(format!("{m:02}")),
-            Some((j, _)) => PathBuf::from(format!("{j:04}")),
-            None => PathBuf::from("_Datum_unbekannt"),
+    }
+    let mut ereignis_anzahl = 0;
+    for (i, d) in erg.dateien.iter().enumerate() {
+        let b = &d.befund;
+        let ordner = if let Some((e, name)) = in_ereignis.get(&i) {
+            // Reisen und Ereignisse: Fotos\Reisen und Ereignisse\JJJJ\JJJJ-MM-TT Name
+            ereignis_anzahl += 1;
+            let wurzel = d.basis.join("Fotos").join(EREIGNIS_ORDNER);
+            if !zielordner.contains(&wurzel) {
+                zielordner.push(wurzel.clone());
+            }
+            wurzel.join(format!("{:04}", e.von.year())).join(e.ordnername(name))
+        } else {
+            if b.thema.bleibt() || b.sicherheit < SCHWELLE {
+                continue; // unklare Fälle und eigene Fotos bleiben, wo sie sind
+            }
+            let Some(def) = kat.def(&b.thema) else { continue };
+            let themenordner = def.ordner(&d.basis);
+            let ist_bild = regeln::art(&d.pfad) == Art::Bild;
+            let datum = aufnahmedatum
+                .then(|| {
+                    if ist_bild {
+                        kern::sortieren::aufnahmedatum(&d.pfad)
+                    } else {
+                        kern::metadaten::dokument_datum(&d.pfad).map(|z| (z.year() as u16, z.month() as u8))
+                    }
+                })
+                .flatten()
+                .or_else(|| {
+                    let t = chrono::DateTime::from_timestamp_nanos(d.mtime_ns).with_timezone(&chrono::Local);
+                    (d.mtime_ns != 0).then(|| (t.year() as u16, t.month() as u8))
+                });
+            let unter = match datum {
+                Some((j, m)) if def.mit_monat() => PathBuf::from(format!("{j:04}")).join(format!("{m:02}")),
+                Some((j, _)) => PathBuf::from(format!("{j:04}")),
+                None => PathBuf::from("_Datum_unbekannt"),
+            };
+            if !zielordner.contains(&themenordner) {
+                zielordner.push(themenordner.clone());
+            }
+            themenordner.join(unter)
         };
-        let ordner = themenordner.join(unter);
         let name = d.pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let schluessel = |p: &Path| p.to_string_lossy().to_lowercase();
         let mut ziel = ordner.join(&name);
@@ -680,9 +798,6 @@ pub fn planen(erg: &KiErgebnis, aufnahmedatum: bool) -> Plan {
             continue;
         }
         verplant.insert(schluessel(&ziel));
-        if !zielordner.contains(&themenordner) {
-            zielordner.push(themenordner.clone());
-        }
         if !basen.contains(&d.basis) {
             basen.push(d.basis.clone());
         }
@@ -700,12 +815,18 @@ pub fn planen(erg: &KiErgebnis, aufnahmedatum: bool) -> Plan {
     let z = zaehlen(erg);
     let mut warnungen: Vec<String> = Vec::new();
     let teile: Vec<String> =
-        z.iter().filter(|(t, _)| *t != Thema::Unklar).map(|(t, n)| format!("{}: {n}", t.name())).collect();
+        z.iter().filter(|(t, n)| !t.bleibt() && *n > 0).map(|(t, n)| format!("{}: {n}", kat.name(t))).collect();
+    let anzahl = |t: Thema| z.iter().find(|(a, _)| *a == t).map(|x| x.1).unwrap_or(0);
     warnungen.push(format!(
-        "KI-Vorschläge – {}. Unklar (bleiben liegen): {}.",
-        teile.join(", "),
-        z.iter().find(|(t, _)| *t == Thema::Unklar).map(|x| x.1).unwrap_or(0)
+        "KI-Vorschläge – {}. Eigene Fotos (bleiben): {}. Unklar (bleiben liegen): {}.",
+        if teile.is_empty() { "keine".to_string() } else { teile.join(", ") },
+        anzahl(Thema::foto()),
+        anzahl(Thema::unklar())
     ));
+    if ereignis_anzahl > 0 {
+        let n = erg.ereignisse.iter().filter(|e| e.angenommen.is_some()).count();
+        warnungen.push(format!("Reisen und Ereignisse: {n} Ordner mit {ereignis_anzahl} Fotos."));
+    }
     if erg.uebersprungen > 0 {
         warnungen.push(format!(
             "{} HEIC- und RAW-Fotos wurden von der KI übersprungen und bleiben liegen.",

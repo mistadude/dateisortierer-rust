@@ -8,6 +8,8 @@ use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 pub mod laufwerk;
+pub mod protokoll;
+pub mod wach;
 pub use laufwerk::{geraet, laufwerk_von, LaufwerkInfo};
 
 /// Ordner, in dem die Programmdatei liegt (für den Datenbank-Modus
@@ -290,6 +292,10 @@ pub fn trenner_bytes() -> Vec<u8> {
 /// Ordner, in dem das Programm seine eigenen Daten ablegt
 /// (Datenbank ab M2, Einstellungen). Wird immer vom Scan ausgeschlossen [F15].
 pub fn datenordner() -> Option<PathBuf> {
+    // Abweichender Ort (Tests, Fortgeschrittene)
+    if let Some(p) = std::env::var_os("DATEISORTIERER_DATEN") {
+        return Some(PathBuf::from(p));
+    }
     #[cfg(windows)]
     {
         std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("Dateisortierer"))

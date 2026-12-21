@@ -1,5 +1,23 @@
-DATEISORTIERER – Version 0.7 (KI-Update)
-========================================
+DATEISORTIERER – Version 0.8
+============================
+Für den ersten Start gibt es eine Schritt-für-Schritt-Anleitung:
+ANLEITUNG.txt. Diese Datei hier ist das Nachschlagewerk.
+
+NEU IN 0.8
+- Themen mit KI: Alltags-Themen und eigene Themen (siehe unten).
+- Reisen und Ereignisse aus Aufnahmeort und -zeit.
+- Sortieren nutzt die Dateiinformationen: Videos nach Aufnahmedatum,
+  Dokumente nach Erstelldatum, Musik nach Interpret und Album. Falsche
+  Kamerazeiten (z. B. 01.01.2000) werden erkannt.
+- Ähnliche Fotos und Serienbilder finden ("Weitere Werkzeuge").
+- Standort-Prüfung: Fotos mit Aufnahmeort, Kopien ohne Standort.
+- Vorschau mit Suche, Filter und Ordneransicht.
+- Erinnerung an volle Quarantäne, Schriftgröße, Protokoll und
+  Absturzbericht, tägliche Sicherung der Datenbank, kein Ruhezustand
+  während langer Vorgänge.
+- Das Hilfsprogramm "testdaten" ist nicht mehr im Paket.
+- Fehler aus 0.7 behoben: In heller Darstellung konnte das Programm
+  abstürzen, sobald ein Hinweiskasten erschien (z. B. "Fortsetzen").
 
 ABLAUF
 1. Ordner wählen (auch ganze Laufwerke, auch USB-Festplatten).
@@ -9,7 +27,8 @@ ABLAUF
    wie "Kopie von ..." kommen bevorzugt in die Quarantäne). Die übrigen
    werden in die QUARANTÄNE verschoben – nicht gelöscht.
 4. "Dateien sortieren": nach Typ und Datum, z. B.
-   Sortiert\Fotos\2024\03\  (Fotos nach Aufnahmedatum, auch HEIC/RAW).
+   Sortiert\Fotos\2024\03\  (Fotos und Videos nach Aufnahmedatum, auch
+   HEIC/RAW; Dokumente nach Erstelldatum; Musik\Interpret\Album).
 5. Auf Wunsch danach "Themen mit KI" (siehe unten).
 Vor jeder Änderung zeigt eine Vorschau genau, was passiert. Verändert wird
 erst nach Bestätigung. Vorhandene Dateien werden nie überschrieben.
@@ -31,13 +50,30 @@ WO LIEGT WAS?
 THEMEN MIT KI (freiwillig, ganz ohne Internet)
 Nach dem Sortieren fragt das Programm, ob zusätzlich mit der lokalen KI
 nach Themen geordnet werden soll (auch über "Themen mit KI ..." auf der
-Startseite). Erkannt werden – auf Deutsch und Englisch:
-  Screenshots (Bildschirminhalte, Memes) -> Fotos\Screenshots\JJJJ\MM
-  Eigene Fotos (Personen, Landschaften)  -> Fotos\Eigene Fotos\JJJJ\MM
-  Rechnungen (auch Fotos von Rechnungen) -> Dokumente\Rechnungen\JJJJ
-  Verträge                               -> Dokumente\Verträge\JJJJ
+Startseite). Zuerst wählst du die Themen aus (Häkchen). Eingebaut:
+  Fotos: Eigene Fotos bleiben in Fotos\JJJJ\MM. Herausgefiltert werden
+    Screenshots (Bildschirminhalte, Memes) -> Fotos\Screenshots\JJJJ\MM
+    Messenger-Bilder (WhatsApp & Co.)    -> Fotos\Messenger-Bilder\JJJJ\MM
+    Dokument-Fotos (abfotografierte Zettel) -> passendes Dokument-Thema,
+                                            sonst Fotos\Dokument-Fotos
+    Selfies (nur wenn angehakt)          -> Fotos\Selfies\JJJJ\MM
+  Dokumente -> Dokumente\<Thema>\JJJJ:
+    Rechnungen, Verträge, Versicherung, Bank und Finanzen,
+    Steuer und Behörden, Arbeit und Gehalt, Gesundheit
+EIGENES THEMA: "Eigenes Thema hinzufügen" – Name (wird der Ordnername),
+kurze Beschreibung dessen, was auf den Fotos zu sehen ist (z. B. "Hund",
+"Auto", "Essen"), bei Dokumenten Stichwörter (z. B. "Kita, Kindergarten").
+Deutsch und Englisch werden erkannt.
+REISEN UND EREIGNISSE (Häkchen in der Themenauswahl): Aus Aufnahmeort
+und -zeit erkennt das Programm Reisen (weit weg von zuhause, mehrere
+Tage) und Ereignisse (viele Fotos an einem Tag, z. B. eine Feier). Du
+siehst Vorschaubilder und einen Namensvorschlag wie
+"2023-08-12 Italien (Rom, Florenz)", den du ändern kannst. Bestätigte
+Reisen kommen nach Fotos\Reisen und Ereignisse\JJJJ\<Name>. Die
+Ortsnamen sind im Programm eingebaut (kein Internet nötig).
+
 Die KI arbeitet mit Kamera-Daten, Dateinamen, einem Bildmodell und einer
-Texterkennung (liest Text in Fotos und Scans von Rechnungen/Verträgen).
+Texterkennung (liest Text in Fotos und Scans).
 HEIC- und RAW-Fotos werden übersprungen.
 
 RÜCKFRAGE: Was die KI nicht sicher erkennt, zeigt sie dir danach als
@@ -59,11 +95,30 @@ und in den Ordner "Dateisortierer" entpackt, sodass dort ein Ordner
 gewohnt; die KI nutzt dann nur Kamera-Daten, Dateinamen und Stichwörter.
 Rückgängig: wie beim Sortieren über "Verlauf".
 
+WEITERE WERKZEUGE (Startseite, unten)
+- Ähnliche Fotos und Serienbilder: findet verkleinerte Kopien (z. B. aus
+  WhatsApp) und Serienaufnahmen. Je Gruppe ist ein Bild zum Behalten
+  vorgeschlagen (bei Serien das schärfste) – anklicken, um ein anderes
+  zu wählen. Die übrigen kommen nach der Vorschau in die Quarantäne.
+- Standort-Prüfung: zeigt Fotos und Videos, in denen der genaue
+  Aufnahmeort gespeichert ist. Für JPEG-Fotos lassen sich Kopien OHNE
+  Standort in einem Ordner deiner Wahl anlegen (zum Weitergeben). Die
+  Originale bleiben unverändert.
+
+VORSCHAU
+Suche (Teil eines Namens), Filter nach Kategorie bzw. Thema und die
+Umschaltung "Liste" / "Ordner": Die Ordneransicht zeigt, wie die
+Zielordner danach aussehen (Anzahl und Größe je Ordner).
+
 EINSTELLUNGEN
 - Ausgeschlossene Ordner: werden beim Suchen und Sortieren übersprungen.
 - Bevorzugte Ordner: Duplikate darin werden bevorzugt behalten.
 - Ort der Quarantäne, Speicherort der Datenbank.
 - Darstellung: hell, dunkel oder wie das System.
+- Schriftgröße: 70 bis 250 %, auch mit Strg und + / - / 0.
+- Protokoll und Datenbank: Protokoll öffnen (protokoll.txt), Datenordner
+  öffnen, Datenbank verkleinern, Sicherung zurückholen. Die Datenbank
+  wird beim Start geprüft und einmal am Tag gesichert (die letzten 3).
 - KI: zeigt, welche Modelle vorhanden sind; gespeicherte Ergebnisse und
   gelernte Beispiele vergessen (dann wird wieder alles gefragt).
 
@@ -89,17 +144,19 @@ Windows:  ZIP entpacken, im Ordner "Dateisortierer" Doppelklick auf
 Linux:    tar.gz entpacken, im Ordner "Dateisortierer" Doppelklick auf
           "dateisortierer" (oder im Terminal: ./dateisortierer).
 
-TESTDATEN ERZEUGEN (empfohlen für den ersten Test)
-Das Hilfsprogramm "testdaten" legt einen Ordner mit absichtlichen
-Duplikaten, Umlauten, gleichnamigen Dateien usw. an.
-Windows (Eingabeaufforderung im Ordner "Dateisortierer"):
-    testdaten.exe C:\Temp
-Linux (Terminal im Ordner "Dateisortierer"):
-    ./testdaten ~/Schreibtisch
-Danach im Dateisortierer den neuen Ordner "Dateisortierer-Testdaten"
-auswählen und "Duplikate suchen" klicken. Das Hilfsprogramm zeigt an,
-welches Ergebnis zu erwarten ist. Zum Ausprobieren von Quarantäne und
-Sortieren bitte zuerst nur diese Testdaten oder Kopien verwenden.
+ZUM AUSPROBIEREN
+Bitte zuerst mit einer KOPIE einiger Ordner testen (z. B. 200 Fotos und
+ein paar Dokumente in einen Ordner "Test" kopieren).
+
+BEDIENUNG MIT DER TASTATUR
+Tab springt zur nächsten Schaltfläche, Leertaste oder Eingabetaste löst
+sie aus, Esc schließt Dialoge. Strg und + / - / 0 ändert die Schrift.
+
+WENN ETWAS SCHIEFGEHT
+Das Programm schreibt ein Protokoll (Einstellungen -> "Protokoll
+öffnen"). Nach einem Absturz erscheint beim nächsten Start ein Hinweis
+mit dem Absturzbericht. Für eine Fehlermeldung bitte protokoll.txt und
+ggf. absturz.txt mitschicken.
 
 RÜCKMELDUNG
 Bitte notieren: Betriebssystem, durchsuchter Ordner/Laufwerk
@@ -109,4 +166,5 @@ Dateien (welches Thema wäre richtig gewesen?).
 
 LIZENZEN DER KI-MODELLE
 Bildmodell: Apache License 2.0; Texterkennung: Apache License 2.0 oder
-MIT (siehe modelle\LIZENZEN.txt).
+MIT (siehe modelle\LIZENZEN.txt). Lizenzen aller Programmbausteine und
+der Ortsnamen (GeoNames, CC BY 4.0): LIZENZEN.txt.

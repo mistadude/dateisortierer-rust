@@ -8,7 +8,7 @@ use std::fs;
 use std::io::BufReader;
 use std::path::Path;
 
-use crate::thema::{Befund, Thema};
+use crate::thema::{Befund, Katalog, Thema, SCREENSHOTS};
 
 /// Welche Art Datei die KI betrachtet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +49,10 @@ pub struct Bildmerkmale {
     pub bildschirmmass: bool,
     pub breite: u32,
     pub hoehe: u32,
+    /// Dateiname/Ordner deuten auf einen Messenger hin (WhatsApp & Co.)
+    pub messenger: bool,
+    /// Aufnahmezeit, -ort und Kamera (0.8)
+    pub aufnahme: kern::metadaten::Aufnahme,
 }
 
 const SCREENSHOT_NAMEN: &[&str] = &[
@@ -108,11 +112,30 @@ pub fn bildmerkmale(pfad: &Path) -> Bildmerkmale {
     let name_screenshot = SCREENSHOT_NAMEN.iter().any(|m| name.contains(m))
         // Windows-Snipping-Tool, Android "Screenshot_2023…" ist oben enthalten
         || name.starts_with("snip") || name.starts_with("scr_");
-    let kamera = kamera(pfad);
+    let aufnahme = kern::metadaten::aufnahme(pfad);
+    let kamera = aufnahme.kamera.name();
     let (breite, hoehe) = image::image_dimensions(pfad).unwrap_or((0, 0));
     let bildschirmmass =
         kamera.is_none() && BILDSCHIRME.iter().any(|&(w, h)| (breite, hoehe) == (w, h) || (breite, hoehe) == (h, w));
-    Bildmerkmale { name_screenshot, kamera, bildschirmmass, breite, hoehe }
+    let messenger = kamera.is_none() && messenger_name(pfad);
+    Bildmerkmale { name_screenshot, kamera, bildschirmmass, breite, hoehe, messenger, aufnahme }
+}
+
+/// Name oder Ordner typisch für Messenger-Bilder (ohne Kamera-Daten, weil
+/// WhatsApp & Co. diese entfernen).
+pub fn messenger_name(pfad: &Path) -> bool {
+    let name = pfad.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ordner = pfad.parent().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let b = name.as_bytes();
+    // IMG-20240101-WA0001.jpg (Android), PHOTO-2024-01-01-12-00-00.jpg (iOS-Export)
+    let wa =
+        name.starts_with("img-") && b.len() > 16 && b[4..12].iter().all(u8::is_ascii_digit) && &name[12..16] == "-wa0";
+    let ios = name.starts_with("photo-") && b.len() > 16 && b[6..10].iter().all(u8::is_ascii_digit) && b[10] == b'-';
+    wa || ios
+        || name.starts_with("whatsapp image")
+        || name.starts_with("signal-")
+        || (name.starts_with("photo_") && name.contains('@'))
+        || ["whatsapp", "telegram", "signal", "messenger", "threema"].iter().any(|m| ordner.contains(m))
 }
 
 /// Kamera-Hersteller oder -Modell aus EXIF.
@@ -132,16 +155,28 @@ pub fn kamera(pfad: &Path) -> Option<String> {
 
 /// Befund nur aus den Regeln (wenn kein Bildmodell vorhanden ist).
 /// `None`: ohne Modell nicht entscheidbar.
-pub fn bild_ohne_modell(m: &Bildmerkmale) -> Option<Befund> {
-    if m.name_screenshot {
-        return Some(Befund::neu(Thema::Screenshot, 0.9, 1, "Dateiname deutet auf einen Screenshot hin"));
+pub fn bild_ohne_modell(m: &Bildmerkmale, kat: &Katalog) -> Option<Befund> {
+    let screen = kat.hat(SCREENSHOTS);
+    if m.name_screenshot && screen {
+        return Some(Befund::neu(Thema::neu(SCREENSHOTS), 0.9, 1, "Dateiname deutet auf einen Screenshot hin"));
+    }
+    if m.messenger && kat.hat(crate::thema::MESSENGER) {
+        return Some(Befund::neu(
+            Thema::neu(crate::thema::MESSENGER),
+            0.85,
+            1,
+            "Messenger-Bild (Name, keine Kamera-Daten)",
+        ));
+    }
+    if m.aufnahme.kamera.frontkamera() && kat.hat(crate::thema::SELFIES) {
+        return Some(Befund::neu(Thema::neu(crate::thema::SELFIES), 0.9, 1, "Frontkamera"));
     }
     if let Some(k) = &m.kamera {
-        return Some(Befund::neu(Thema::Foto, 0.8, 1, format!("Kamera-Daten vorhanden ({k})")));
+        return Some(Befund::foto(0.8, 1, format!("eigenes Foto (Kamera {k})")));
     }
-    if m.bildschirmmass {
+    if m.bildschirmmass && screen {
         return Some(Befund::neu(
-            Thema::Screenshot,
+            Thema::neu(SCREENSHOTS),
             0.7,
             1,
             format!("Bildschirmgröße {}×{}, keine Kamera-Daten", m.breite, m.hoehe),
@@ -154,7 +189,7 @@ pub fn bild_ohne_modell(m: &Bildmerkmale) -> Option<Befund> {
 
 /// Stichwörter mit Gewicht. Gesucht wird nach ganzen Wörtern (ohne
 /// Groß-/Kleinschreibung); Deutsch und Englisch.
-const RECHNUNG: &[(&str, u32)] = &[
+pub(crate) const RECHNUNG: &[(&str, u32)] = &[
     ("rechnungsnummer", 4),
     ("rechnungs-nr", 4),
     ("rechnung nr", 4),
@@ -196,7 +231,7 @@ const RECHNUNG: &[(&str, u32)] = &[
     ("iban", 1),
 ];
 
-const VERTRAG: &[(&str, u32)] = &[
+pub(crate) const VERTRAG: &[(&str, u32)] = &[
     ("vertragspartner", 4),
     ("vertragsparteien", 4),
     ("vertragsbeginn", 4),
@@ -260,23 +295,25 @@ pub fn falten(s: &str) -> String {
     s.to_lowercase().replace('ä', "a").replace('ö', "o").replace('ü', "u").replace('ß', "ss")
 }
 
-/// Punkte für Rechnung und Vertrag (Text + Dateiname).
-pub fn punkte(text: &str, name: &str) -> (u32, u32) {
+/// Punkte je Dokument-Thema (Text + Dateiname), absteigend sortiert.
+pub fn punkte(text: &str, name: &str, kat: &Katalog) -> Vec<(Thema, u32)> {
     let t = falten(text);
     let n = falten(name).replace(['_', '-', '.'], " ");
-    let zaehle = |liste: &[(&str, u32)]| -> u32 {
-        liste.iter().filter(|(w, _)| enthaelt_wort(&t, &falten(w))).map(|(_, g)| g).sum()
-    };
-    let mut r = zaehle(RECHNUNG);
-    let mut v = zaehle(VERTRAG);
-    // Dateiname: starkes Zeichen
-    if ["rechnung", "invoice", "quittung", "receipt", "kassenbon"].iter().any(|w| n.contains(w)) {
-        r += 4;
-    }
-    if ["vertrag", "contract", "agreement", "vereinbarung"].iter().any(|w| n.contains(w)) {
-        v += 4;
-    }
-    (r, v)
+    let mut v: Vec<(Thema, u32)> = kat
+        .dokumente()
+        .map(|d| {
+            let mut p: u32 = d.stichwoerter.iter().filter(|(w, _)| enthaelt_wort(&t, &falten(w))).map(|(_, g)| g).sum();
+            // Dateiname: Themenname oder starke Stichwörter
+            let im_namen = n.contains(&falten(&d.name))
+                || d.stichwoerter.iter().any(|(w, g)| *g >= 3 && w.len() >= 5 && n.contains(&falten(w)));
+            if im_namen {
+                p += 4;
+            }
+            (d.thema(), p)
+        })
+        .collect();
+    v.sort_by_key(|e| std::cmp::Reverse(e.1));
+    v
 }
 
 /// Ist der ausgelesene Text brauchbar? (sonst: gescanntes PDF ohne Text) [F27]
@@ -288,36 +325,35 @@ pub fn text_brauchbar(text: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DokumentRegel {
     Fertig(Befund),
-    /// Sowohl Rechnung als auch Vertrag denkbar – das Sprachmodell soll entscheiden.
+    /// Mehrere Themen denkbar – Rückfrage beim Nutzer.
     Unsicher(Befund),
 }
 
-pub fn dokument(text: &str, name: &str) -> DokumentRegel {
-    let (r, v) = punkte(text, name);
-    let sicherheit = |a: u32, b: u32| (0.55 + 0.04 * (a - b) as f32).min(0.95);
-    if r >= 6 && r >= 2 * v {
+pub fn dokument(text: &str, name: &str, kat: &Katalog) -> DokumentRegel {
+    let p = punkte(text, name, kat);
+    let (bester, a) = p.first().cloned().unwrap_or((Thema::unklar(), 0));
+    let b = p.get(1).map(|x| x.1).unwrap_or(0);
+    let zweiter = p.get(1).map(|x| kat.name(&x.0)).unwrap_or_default();
+    if a >= 6 && 2 * a >= 3 * b {
+        let sicherheit = (0.55 + 0.04 * (a - b) as f32).min(0.95);
         return DokumentRegel::Fertig(Befund::neu(
-            Thema::Rechnung,
-            sicherheit(r, v),
+            bester.clone(),
+            sicherheit,
             1,
-            format!("Stichwörter für Rechnung ({r} Punkte, Vertrag {v})"),
+            format!(
+                "Stichwörter für {} ({a} Punkte{})",
+                kat.name(&bester),
+                if b > 0 { format!(", {zweiter} {b}") } else { String::new() }
+            ),
         ));
     }
-    if v >= 6 && v >= 2 * r {
-        return DokumentRegel::Fertig(Befund::neu(
-            Thema::Vertrag,
-            sicherheit(v, r),
-            1,
-            format!("Stichwörter für Vertrag ({v} Punkte, Rechnung {r})"),
-        ));
-    }
-    if r + v >= 4 {
+    if a >= 4 {
         return DokumentRegel::Unsicher(Befund::unklar(
             1,
-            format!("nicht eindeutig (Rechnung {r}, Vertrag {v} Punkte)"),
+            format!("nicht eindeutig ({} {a}, {zweiter} {b} Punkte)", kat.name(&bester)),
         ));
     }
-    DokumentRegel::Fertig(Befund::unklar(1, "weder Rechnung noch Vertrag erkannt"))
+    DokumentRegel::Fertig(Befund::unklar(1, "keinem Dokument-Thema zuzuordnen"))
 }
 
 #[cfg(test)]
@@ -333,33 +369,74 @@ mod tests {
         assert!(enthaelt_wort("§ 5 kündigung", "§"));
         assert!(enthaelt_wort("ä rechnung", "rechnung"));
         // Texterkennung ohne Umlaute
-        assert_eq!(punkte("Kundigungsfrist", "").1, punkte("Kündigungsfrist", "").1);
+        let k = Katalog::standard();
+        let v = |t: &str| punkte(t, "", &k).iter().find(|x| x.0.kennung() == "vertraege").unwrap().1;
+        assert_eq!(v("Kundigungsfrist"), v("Kündigungsfrist"));
     }
 
     #[test]
     fn rechnung_deutsch_und_englisch() {
         let de = "Musterfirma GmbH\nRechnung\nRechnungsnummer: 2024-001\nRechnungsdatum: 03.02.2024\n\
                   Nettobetrag 100,00 EUR\nMwSt 19% 19,00 EUR\nGesamtbetrag 119,00 EUR\nZahlbar bis 17.02.2024";
-        assert!(matches!(dokument(de, "scan.pdf"), DokumentRegel::Fertig(b) if b.thema == Thema::Rechnung));
+        assert!(
+            matches!(dokument(de, "scan.pdf", &Katalog::standard()), DokumentRegel::Fertig(b) if b.thema.kennung() == "rechnungen")
+        );
         let en = "ACME Ltd\nINVOICE\nInvoice number: 1234\nBill to: John Doe\nSubtotal $100\nVAT 20%\nAmount due: $120";
-        assert!(matches!(dokument(en, "doc.pdf"), DokumentRegel::Fertig(b) if b.thema == Thema::Rechnung));
+        assert!(
+            matches!(dokument(en, "doc.pdf", &Katalog::standard()), DokumentRegel::Fertig(b) if b.thema.kennung() == "rechnungen")
+        );
     }
 
     #[test]
     fn vertrag_deutsch_und_englisch() {
         let de = "Mietvertrag\nzwischen Vermieter Herrn A und Mieter Frau B (Vertragsparteien)\n\
                   § 1 Mietsache\n§ 2 Vertragsbeginn und Laufzeit\n§ 3 Kündigungsfrist\nOrt, Datum, Unterschrift";
-        assert!(matches!(dokument(de, "x.pdf"), DokumentRegel::Fertig(b) if b.thema == Thema::Vertrag));
+        assert!(
+            matches!(dokument(de, "x.pdf", &Katalog::standard()), DokumentRegel::Fertig(b) if b.thema.kennung() == "vertraege")
+        );
         let en = "SERVICE AGREEMENT\nThis Agreement is made between ACME (hereinafter \"Provider\") and Client.\n\
                   WHEREAS ... Termination ... Governing law ... IN WITNESS WHEREOF the parties have signed.";
-        assert!(matches!(dokument(en, "x.pdf"), DokumentRegel::Fertig(b) if b.thema == Thema::Vertrag));
+        assert!(
+            matches!(dokument(en, "x.pdf", &Katalog::standard()), DokumentRegel::Fertig(b) if b.thema.kennung() == "vertraege")
+        );
     }
 
     #[test]
     fn sonstige_dokumente_bleiben() {
         let t = "Bedienungsanleitung für die Kaffeemaschine. Bitte lesen Sie diese Anleitung sorgfältig.";
-        assert!(matches!(dokument(t, "anleitung.pdf"), DokumentRegel::Fertig(b) if b.thema == Thema::Unklar));
+        assert!(
+            matches!(dokument(t, "anleitung.pdf", &Katalog::standard()), DokumentRegel::Fertig(b) if b.thema.ist_unklar())
+        );
         assert!(!text_brauchbar("  \n 12 3 "));
+    }
+
+    #[test]
+    fn alltags_dokumente() {
+        let k = Katalog::standard();
+        let thema = |t: &str| match dokument(t, "x.pdf", &k) {
+            DokumentRegel::Fertig(b) | DokumentRegel::Unsicher(b) => b.thema.kennung().to_string(),
+        };
+        assert_eq!(
+            thema("Kontoauszug Nr. 3/2024\nAlter Saldo 1.000 EUR\nNeuer Saldo 900 EUR\nLastschrift Strom"),
+            "bank"
+        );
+        assert_eq!(
+            thema("Finanzamt München\nEinkommensteuerbescheid 2023\nSteuer-ID 123\nRechtsbehelfsbelehrung"),
+            "behoerden"
+        );
+        assert_eq!(thema("Gehaltsabrechnung März\nBruttolohn 3.000\nNettolohn 2.000\nPersonalnummer 77"), "arbeit");
+        assert_eq!(thema("Arztbrief\nPatient: Max\nDiagnose: ...\nBefund unauffällig"), "gesundheit");
+        assert_eq!(
+            thema("Versicherungsschein\nVersicherungsnummer 12\nVersicherungsnehmer Max\nHaftpflicht"),
+            "versicherung"
+        );
+    }
+
+    #[test]
+    fn messenger_namen() {
+        assert!(messenger_name(Path::new("/x/IMG-20240101-WA0001.jpg")));
+        assert!(messenger_name(Path::new("/x/WhatsApp Images/foto.jpg")));
+        assert!(!messenger_name(Path::new("/x/IMG_20240101_120000.jpg")));
     }
 
     #[test]

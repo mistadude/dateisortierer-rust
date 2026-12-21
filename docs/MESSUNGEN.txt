@@ -38,3 +38,10 @@ Einschätzung für 10 TB / mehrere Millionen Dateien:
 
 Offen: Messung auf echter Hardware (Laptop des Auftraggebers, interne Platte
 und USB-Festplatte, erstes Lesen ohne Zwischenspeicher).
+
+0.8: Neue Schritte ohne eigene Messung auf echter Hardware:
+- Ähnliche Fotos: je Bild einmal dekodieren (verkleinert), Ergebnis in der
+  Datenbank (Tabelle bildmerkmale); erneuter Lauf liest nur Neues.
+- Standort-Prüfung: liest nur die EXIF-/Video-Kopfdaten.
+- KI: Vorbereitung parallel über alle Kerne. Bitte Dauer für den
+  Testsatz in TESTMATRIX.txt (D9) eintragen.

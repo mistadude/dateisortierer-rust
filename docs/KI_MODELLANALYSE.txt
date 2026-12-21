@@ -131,3 +131,26 @@ Entscheidung Auftraggeber 21.12.2026: Qwen wird nicht mehr genutzt.
 - Vorteile: kein llama.cpp/C++ im Bau, keine AVX2-Grenze, Download 0,8 GB
   statt bis 3,4 GB, deutlich schneller.
 - Der Qwen-Code bleibt hinter dem Cargo-Merkmal "sprachmodell" erhalten.
+
+=== UPDATE 0.8: ALLTAGS-THEMEN, EIGENE THEMEN, METADATEN === (neu 0.5)
+- Themenkatalog statt fester Themen: eingebaute Foto-Störer (Screenshots,
+  Messenger-Bilder, Dokument-Fotos, Selfies) und sieben Dokument-Themen
+  mit Stichwortlisten DE/EN. Eigene Themen: die Beschreibung wird als
+  Text für SigLIP verwendet ("b", "ein Foto von b", "a photo of b");
+  ab 0,5 Anteil sicher, ab 0,2 Rückfrage. Stichwörter eigener Themen
+  zählen wie eingebaute.
+- Eigene Fotos bleiben im Datumsordner; das Bildmodell trennt nur noch
+  Störer ab. Dadurch entstehen weniger falsche Vorschläge.
+- Messenger-Bilder: Namensmuster (IMG-JJJJMMTT-WA…, PHOTO-…, signal-…,
+  Telegram), Ordnername und fehlende Kamera-Daten. Selfies: EXIF-Objektiv
+  bzw. Kamera "front".
+- Gespeicherte Ergebnisse tragen die Signatur des Katalogs (blake3). Ändert
+  der Nutzer die Themen, werden betroffene Dateien neu bewertet; Antworten
+  des Nutzers bleiben gültig, solange ihr Thema existiert.
+- Speicher: Bildmerkmale (768 Werte) werden nur für Dateien der Rückfrage
+  im Speicher gehalten. Lesen und Verkleinern der Bilder läuft parallel
+  (alle Kerne), das Modell selbst nacheinander.
+- Reisen/Ereignisse und ähnliche Fotos nutzen KEIN Modell, sondern nur
+  Metadaten bzw. einen 64-Bit-Bild-Fingerabdruck (schnell, auch ohne
+  Modellordner verfügbar).
+- A4 geschlossen: zwei Laufzeiten (Candle, rten), beide reines Rust.

@@ -314,6 +314,7 @@ fn sortieren(u: &Umgebung, kopieren: bool, leere: bool) -> Plan {
         leere_ordner_entfernen: leere,
         datenbank: u.db.clone(),
         ausschluss_ordner: vec![],
+        musik_nach_interpret: true,
     };
     kern::sortieren::planen(&opt, &AtomicBool::new(false), &mut |_| {}).unwrap()
 }
@@ -467,6 +468,7 @@ fn ausgeschlossene_ordner_werden_nicht_sortiert() {
         leere_ordner_entfernen: false,
         datenbank: u.db.clone(),
         ausschluss_ordner: vec![u.daten.join("Privat")],
+        musik_nach_interpret: true,
     };
     let plan = kern::sortieren::planen(&opt, &AtomicBool::new(false), &mut |_| {}).unwrap();
     assert_eq!(plan.aktionen.len(), 1);

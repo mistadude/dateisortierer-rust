@@ -358,10 +358,33 @@ einer Dateiaktion).
   (Memory-Mapping), nicht kopiert. Reihenfolge: alle Bilder Stufe 2
   -> Modell entladen -> Stufe 3 für die unsicheren Dateien.
 
-9.7 A4 (eine Laufzeit statt zwei)
-  Bleibt Prüfauftrag für M7. Bis dahin: Candle für Stufe 2, llama.cpp für
-  Stufe 3. Beide hinter einer gemeinsamen Schnittstelle im Modul ki,
-  damit ein späterer Wechsel den Rest des Programms nicht berührt.
+9.7 A4 (eine Laufzeit statt zwei) – GESCHLOSSEN in M7 (0.8)
+  Ergebnis: Es bleibt bei zwei Laufzeiten, beide reines Rust:
+  Candle für das Bildmodell (SigLIP 2) und rten für die Texterkennung
+  (ocrs, ONNX). llama.cpp ist seit 0.7 abgeschaltet (Cargo-Merkmal
+  "sprachmodell") und wird nicht mehr ausgeliefert. Eine Zusammenlegung
+  brächte keinen Vorteil: ocrs gibt es nur für rten, SigLIP läuft in
+  Candle schnell und speichersparend (Memory-Mapping).
+
+9.8 Neu in 0.8
+  - kern::metadaten: EXIF, MP4/MOV (mvhd, ©xyz), PDF/DOCX/ODT-Datum,
+    Musik-Tags (lofty), Plausibilität der Kamerazeit.
+  - kern::aehnlich: Bild-Fingerabdruck (dHash 64 Bit) + Schärfe; Suche
+    über 4 Bänder à 16 Bit; Ergebnisse in der Tabelle "bildmerkmale"
+    (Schema 6) gespeichert.
+  - kern::standort: Liste mit GPS, JPEG-Kopie ohne GPS/XMP/MakerNote.
+  - ki::thema: Themenkatalog (eingebaut + eigene, Signatur = blake3 über
+    die Definitionen; bei Änderung werden betroffene Dateien neu bewertet).
+  - ki::ereignisse + ki::orte: Zuhause, Reisen, Ereignisse; Ortsdatenbank
+    wird beim Bau eingebettet (build.rs, DATEISORTIERER_ORTE).
+  - plattform::protokoll (Protokoll, Absturzbericht), plattform::wach
+    (Ruhezustand verhindern: SetThreadExecutionState bzw.
+    systemd-inhibit).
+  - datenbank: pruefen (quick_check), sichern (Backup-API), verkleinern.
+  - app::oberflaeche ist in Module je Ansicht aufgeteilt; Tests mit
+    egui_kittest. Es bleibt EINE ausführbare Datei.
+  - Speicher der KI: Bildmerkmale (Embeddings) werden nur für Dateien der
+    Rückfrage behalten; Vorbereitung (Lesen, Verkleinern) läuft parallel.
 
 ======================================================================
 10. BAUEN UND AUSLIEFERN [N2, N6, N16]
@@ -373,8 +396,9 @@ einer Dateiaktion).
 - Linux: auf einer älteren Basis bauen (z. B. Ubuntu 22.04), damit die
   Datei auch auf älteren und neueren Linux-Mint-Versionen startet.
 - llama.cpp und SQLite werden statisch eingebaut; Candle ist reines Rust.
-- Ergebnis je System: ZIP/tar.gz mit Programmdatei, modelle/,
-  LIZENZEN.txt [N6].
+- Ergebnis je System: ZIP/tar.gz mit Programmdatei, LIESMICH.txt,
+  ANLEITUNG.txt und LIZENZEN.txt (erzeugt aus cargo metadata,
+  werkzeuge/paket/lizenzen.py) [N6]; die Modelle als eigenes ZIP.
 - Kommandozeile unter Windows (neu 0.2): Weil die Programmdatei als
   Fensterprogramm gebaut ist, wartet die Eingabeaufforderung nicht auf
   ihr Ende; der Prompt erscheint sofort wieder. In Skripten daher

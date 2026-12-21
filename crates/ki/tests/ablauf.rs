@@ -81,6 +81,8 @@ fn optionen(u: &Umgebung, modellordner: PathBuf) -> KiOptionen {
         modellordner: Some(modellordner),
         ausschluss_ordner: Vec::new(),
         aufnahmedatum: true,
+        katalog: ki::Katalog::standard(),
+        ereignisse: true,
     }
 }
 
@@ -121,16 +123,18 @@ fn ohne_modelle_nur_regeln() {
     let opt = optionen(&u, u.modelle.clone());
     let abbruch = AtomicBool::new(false);
     let (plan, erg) = ki::themen_planen(&opt, &abbruch, &mut |_| {}).unwrap();
-    let thema = |n: &str| erg.dateien.iter().find(|d| d.pfad.ends_with(n)).map(|d| d.befund.thema);
-    assert_eq!(thema("Bildschirmfoto 2024-03-01 um 10.00.00.png"), Some(Thema::Screenshot));
-    assert_eq!(thema("bild.png"), Some(Thema::Screenshot));
-    assert_eq!(thema("IMG_0001.jpg"), Some(Thema::Foto));
-    assert_eq!(thema("IMG-20240301-WA0001.png"), Some(Thema::Unklar));
-    assert_eq!(thema("scan_0001.txt"), Some(Thema::Rechnung));
-    assert_eq!(thema("doc1.md"), Some(Thema::Rechnung));
-    assert_eq!(thema("doc2.docx"), Some(Thema::Vertrag));
-    assert_eq!(thema("anleitung.txt"), Some(Thema::Unklar));
-    assert_eq!(thema("gescannt.pdf"), Some(Thema::Unklar));
+    let thema = |n: &str| {
+        erg.dateien.iter().find(|d| d.pfad.ends_with(n)).map(|d| d.befund.thema.kennung().to_string()).unwrap()
+    };
+    assert_eq!(thema("Bildschirmfoto 2024-03-01 um 10.00.00.png"), "screenshots");
+    assert_eq!(thema("bild.png"), "screenshots");
+    assert_eq!(thema("IMG_0001.jpg"), "foto", "eigene Fotos bleiben");
+    assert_eq!(thema("IMG-20240301-WA0001.png"), "messenger");
+    assert_eq!(thema("scan_0001.txt"), "rechnungen");
+    assert_eq!(thema("doc1.md"), "rechnungen");
+    assert_eq!(thema("doc2.docx"), "vertraege");
+    assert_eq!(thema("anleitung.txt"), "unklar");
+    assert_eq!(thema("gescannt.pdf"), "unklar");
     assert_eq!(erg.uebersprungen, 1);
     assert!(erg.warnungen.iter().any(|w| w.contains("Bildmodell nicht gefunden")));
 
@@ -138,7 +142,8 @@ fn ohne_modelle_nur_regeln() {
     // Windows: Kurznamen (RUNNER~1) -> normalisiert vergleichen
     let bn = plattform::normalisieren(b).unwrap();
     let ziel = |n: &str| plan.aktionen.iter().find(|a| a.quelle.ends_with(n)).map(|a| a.ziel.clone()).unwrap();
-    assert!(ziel("IMG_0001.jpg").ends_with("Fotos/Eigene Fotos/2021/08/IMG_0001.jpg"));
+    assert!(plan.aktionen.iter().all(|a| !a.quelle.ends_with("IMG_0001.jpg")), "eigene Fotos bleiben");
+    assert!(ziel("IMG-20240301-WA0001.png").starts_with(bn.join("Fotos/Messenger-Bilder")));
     assert!(ziel("bild.png").starts_with(bn.join("Fotos/Screenshots")));
     assert!(ziel("doc2.docx").starts_with(bn.join("Dokumente/Verträge")));
     assert_eq!(ziel("doc2.docx").parent().unwrap().parent().unwrap(), bn.join("Dokumente/Verträge"));
@@ -153,16 +158,16 @@ fn ohne_modelle_nur_regeln() {
     let bericht = kern::aktionen::ausfuehren(&plan, &u.db, &abbruch, &mut |_| {}).unwrap();
     assert_eq!(bericht.erfolgreich, 5);
     assert!(weg.quelle.exists());
-    assert!(b.join("Fotos/Eigene Fotos/2021/08/IMG_0001.jpg").exists());
-    assert!(b.join("Fotos/2024/03/IMG-20240301-WA0001.png").exists(), "unklare Dateien bleiben liegen");
-    assert!(!b.join("Fotos/2021").exists(), "leer gewordene Ordner werden entfernt");
+    assert!(b.join("Fotos/2021/08/IMG_0001.jpg").exists(), "eigene Fotos bleiben liegen");
+    assert!(b.join("Dokumente/2024/anleitung.txt").exists(), "unklare Dateien bleiben liegen");
+    assert!(b.join("Fotos/Messenger-Bilder").is_dir());
 
     // Erneuter Lauf: Themenordner nicht erneut; unklare Dateien werden neu
     // geprüft, die Entscheidung des Nutzers (bild.png) bleibt [F26]
     let (plan2, erg2) = ki::themen_planen(&opt, &abbruch, &mut |_| {}).unwrap();
     assert!(plan2.aktionen.is_empty());
     assert_eq!(erg2.dateien.len(), 4);
-    assert_eq!(erg2.wiederverwendet, 1);
+    assert_eq!(erg2.wiederverwendet, 2, "Entscheidung des Nutzers und eigenes Foto");
 
     // Rückgängig über den Verlauf
     let lauf = bericht.lauf_id;
@@ -210,12 +215,12 @@ fn rueckfrage_gruppen_und_uebertragen() {
     assert_eq!(gruppen[2].art, GruppenArt::Dokumente);
 
     // Nutzer wählt nur das erste Bild ab der Gruppe aus -> ähnliche werden übertragen
-    let n = ki::zuordnen(&u.db, &mut erg, &[0], Thema::Foto).unwrap();
+    let n = ki::zuordnen(&u.db, &mut erg, &[0], Thema::neu("eigen:hund")).unwrap();
     assert_eq!(n, 2);
-    assert!(erg.dateien[..3].iter().all(|d| d.befund.thema == Thema::Foto && !d.fragen));
+    assert!(erg.dateien[..3].iter().all(|d| d.befund.thema.kennung() == "eigen:hund" && !d.fragen));
     assert!(erg.dateien[3].fragen, "unähnliches Bild bleibt offen");
     // "nichts davon"
-    ki::zuordnen(&u.db, &mut erg, &[3], Thema::Unklar).unwrap();
+    ki::zuordnen(&u.db, &mut erg, &[3], Thema::unklar()).unwrap();
     assert!(!erg.dateien[3].fragen);
     assert_eq!(ki::gruppieren(&erg, &Default::default()).len(), 1);
 
@@ -223,7 +228,7 @@ fn rueckfrage_gruppen_und_uebertragen() {
     let db = datenbank::Datenbank::oeffnen(&u.db).unwrap();
     assert_eq!(db.ki_beispiele().unwrap().len(), 2);
     let e = db.ki_ergebnis(b"hund2.jpg", 10, 1).unwrap().unwrap();
-    assert_eq!(e.thema, "foto");
+    assert_eq!(e.thema, "eigen:hund");
     assert_eq!(e.modell, ki::analyse::BEISPIEL);
 }
 
@@ -278,8 +283,13 @@ fn mit_modellen() {
     let mut gefragt = 0;
     for d in &erg.dateien {
         let n = soll(d);
-        let erw = n.split('_').next().unwrap_or("");
-        let ist = if d.befund.sicherheit >= ki::thema::SCHWELLE { d.befund.thema } else { Thema::Unklar };
+        let erw = match n.split('_').next().unwrap_or("") {
+            "screenshot" => "screenshots",
+            "rechnung" => "rechnungen",
+            "vertrag" => "vertraege",
+            x => x,
+        };
+        let ist = if d.befund.sicherheit >= ki::thema::SCHWELLE { d.befund.thema.clone() } else { Thema::unklar() };
         let ok = ist.kennung() == erw;
         treffer += ok as u32;
         gefragt += d.fragen as u32;
@@ -293,7 +303,7 @@ fn mit_modellen() {
                 "FALSCH"
             },
             n,
-            ist.name(),
+            erg.katalog.name(&ist),
             d.befund.sicherheit * 100.0,
             d.befund.stufe,
             d.befund.grund,
@@ -309,14 +319,13 @@ fn mit_modellen() {
         eprintln!("  Gruppe {:?}: {}", g.art, namen.join(", "));
     }
     if let Some(g) = gruppen.first() {
-        let erstes = &erg.dateien[g.dateien[0]];
-        let thema = Thema::aus_kennung(soll(erstes).split('_').next().unwrap()).unwrap_or(Thema::Unklar);
-        let n = ki::zuordnen(&u.db, &mut erg, &g.dateien[..1], thema).unwrap();
+        let thema = Thema::unklar();
+        let n = ki::zuordnen(&u.db, &mut erg, &g.dateien[..1], thema.clone()).unwrap();
         eprintln!("  Zuordnung {thema:?}: {n} ähnliche übertragen");
     }
 
     let katzen = erwartet.iter().find(|(_, v)| v.as_str() == "foto_katzen.jpg").map(|(k, _)| k.clone());
     if let Some(d) = katzen.and_then(|k| erg.dateien.iter().find(|d| d.pfad.ends_with(&k))) {
-        assert_eq!(d.befund.thema, Thema::Foto, "Katzenfoto nicht als Foto erkannt");
+        assert_eq!(d.befund.thema, Thema::foto(), "Katzenfoto nicht als Foto erkannt");
     }
 }

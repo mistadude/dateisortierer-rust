@@ -9,7 +9,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -47,6 +46,8 @@ pub struct SortOptionen {
     pub datenbank: PathBuf,
     /// Vom Nutzer ausgeschlossene Ordner [F2].
     pub ausschluss_ordner: Vec<PathBuf>,
+    /// Musik nach Interpret und Album (aus den Tags) statt nach Datum (0.8).
+    pub musik_nach_interpret: bool,
 }
 
 /// Kategorie einer Datei anhand der Endung [F11].
@@ -81,26 +82,31 @@ pub fn kategorie(pfad: &Path) -> &'static str {
     }
 }
 
-/// Aufnahmedatum (Jahr, Monat) aus EXIF – auch für HEIC und RAW [F14].
+/// Aufnahmedatum (Jahr, Monat) aus EXIF – auch für HEIC und RAW [F14] –
+/// bzw. aus den Video-Metadaten (0.8). Unplausible Kamerazeiten zählen nicht.
 pub fn aufnahmedatum(pfad: &Path) -> Option<(u16, u8)> {
-    let f = fs::File::open(pfad).ok()?;
-    let exif = exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok()?;
-    for tag in [exif::Tag::DateTimeOriginal, exif::Tag::DateTimeDigitized, exif::Tag::DateTime] {
-        if let Some(feld) = exif.get_field(tag, exif::In::PRIMARY) {
-            if let exif::Value::Ascii(ref v) = feld.value {
-                if let Some(Ok(dt)) = v.first().map(|b| exif::DateTime::from_ascii(b)) {
-                    if (1900..=2100).contains(&dt.year) && (1..=12).contains(&dt.month) {
-                        return Some((dt.year, dt.month));
-                    }
-                }
-            }
-        }
-    }
-    None
+    use chrono::Datelike;
+    crate::metadaten::aufnahme(pfad).zeit.map(|z| (z.year() as u16, z.month() as u8))
 }
 
-fn ist_bild(pfad: &Path) -> bool {
-    kategorie(pfad) == "Fotos"
+/// Datum aus den Dateiinformationen: Fotos/Videos Aufnahme, Dokumente
+/// Erstellung. Zweiter Wert: unplausible Kamerazeit gefunden (Hinweis).
+fn datum_aus_metadaten(pfad: &Path) -> (Option<(u16, u8)>, Option<String>) {
+    use chrono::Datelike;
+    match kategorie(pfad) {
+        "Fotos" | "Videos" => {
+            let a = crate::metadaten::aufnahme(pfad);
+            let hinweis = a.zeit_unplausibel.map(|z| {
+                format!(
+                    "Kamerazeit offenbar falsch ({}) – Änderungsdatum der Datei verwendet",
+                    z.format("%d.%m.%Y %H:%M")
+                )
+            });
+            (a.zeit.map(|z| (z.year() as u16, z.month() as u8)), hinweis)
+        }
+        "Dokumente" => (crate::metadaten::dokument_datum(pfad).map(|z| (z.year() as u16, z.month() as u8)), None),
+        _ => (None, None),
+    }
 }
 
 /// Inhalt zweier Dateien gleich? (für "bereits vorhanden" [F13])
@@ -254,8 +260,16 @@ pub fn planen(
                 hinweise.push(hinweis("Zu groß für das Ziel-Dateisystem FAT32 (höchstens 4 GB je Datei)".into()));
                 continue;
             }
-            // Datum: Aufnahmedatum, sonst Änderungsdatum [F11, F14]
-            let (jahr, monat) = match (opt.aufnahmedatum && ist_bild(pfad)).then(|| aufnahmedatum(pfad)).flatten() {
+            // Musik nach Interpret/Album (Tags), sonst nach Datum (0.8)
+            let musik = (opt.musik_nach_interpret && kategorie(pfad) == "Musik")
+                .then(|| crate::metadaten::musik(pfad))
+                .flatten();
+            // Datum: aus den Dateiinformationen, sonst Änderungsdatum [F11, F14]
+            let (meta_datum, falsche_zeit) = if opt.aufnahmedatum { datum_aus_metadaten(pfad) } else { (None, None) };
+            if let Some(h) = falsche_zeit {
+                hinweise.push(hinweis(h));
+            }
+            let (jahr, monat) = match meta_datum {
                 Some(d) => d,
                 None => match meta.modified() {
                     Ok(t) => {
@@ -266,7 +280,13 @@ pub fn planen(
                     Err(_) => (0, 0),
                 },
             };
-            let unterordner = if jahr == 0 {
+            let unterordner = if let Some((interpret, album)) = &musik {
+                let o = PathBuf::from(crate::metadaten::ordnername(interpret));
+                match album {
+                    Some(a) => o.join(crate::metadaten::ordnername(a)),
+                    None => o,
+                }
+            } else if jahr == 0 {
                 PathBuf::from("_Datum_unbekannt")
             } else {
                 PathBuf::from(format!("{jahr:04}")).join(format!("{monat:02}"))

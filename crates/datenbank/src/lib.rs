@@ -7,13 +7,13 @@
 //! - Pfade werden relativ zur Laufwerkswurzel und verlustfrei als Bytes
 //!   gespeichert; das Laufwerk über seine eindeutige Kennung [F20].
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use rusqlite;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Aktuelle Schema-Version. Bei Änderungen erhöhen und Migration ergänzen.
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 /// Ein gespeichertes KI-Ergebnis [F26].
 #[derive(Debug, Clone, PartialEq)]
@@ -153,6 +153,75 @@ impl Datenbank {
                 COMMIT;",
             )?;
         }
+        if version < 6 {
+            // Bild-Fingerabdrücke für ähnliche Fotos und Serienbilder (0.8)
+            self.verbindung.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS bildmerkmale (
+                    name     BLOB    NOT NULL,
+                    groesse  INTEGER NOT NULL,
+                    mtime_ns INTEGER NOT NULL,
+                    dhash    INTEGER NOT NULL,
+                    schaerfe REAL    NOT NULL,
+                    breite   INTEGER NOT NULL,
+                    hoehe    INTEGER NOT NULL,
+                    PRIMARY KEY (name, groesse, mtime_ns)
+                );
+                PRAGMA user_version = 6;
+                COMMIT;",
+            )?;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------- Pflege (0.8) --
+
+    /// Kurze Prüfung der Datenbankdatei. `None` = in Ordnung.
+    pub fn pruefen(&self) -> rusqlite::Result<Option<String>> {
+        let t: String = self.verbindung.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        Ok((t != "ok").then_some(t))
+    }
+
+    /// Vollständige Kopie in eine neue Datei (auch während des Betriebs sicher).
+    pub fn sichern(&self, ziel: &Path) -> rusqlite::Result<()> {
+        self.verbindung.backup(rusqlite::MAIN_DB, ziel, None)
+    }
+
+    /// Freien Platz zurückgeben und Abfragen optimieren.
+    pub fn verkleinern(&self) -> rusqlite::Result<()> {
+        self.verbindung.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA optimize;")
+    }
+
+    // ------------------------------------------------ Bildmerkmale (0.8) --
+
+    /// Gespeicherter Bild-Fingerabdruck: (dHash, Schärfe, Breite, Höhe).
+    pub fn bildmerkmal(
+        &self,
+        name: &[u8],
+        groesse: u64,
+        mtime_ns: i64,
+    ) -> rusqlite::Result<Option<(u64, f64, u32, u32)>> {
+        self.verbindung
+            .query_row(
+                "SELECT dhash, schaerfe, breite, hoehe FROM bildmerkmale WHERE name = ?1 AND groesse = ?2 AND mtime_ns = ?3",
+                params![name, groesse as i64, mtime_ns],
+                |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, r.get::<_, i64>(2)? as u32, r.get::<_, i64>(3)? as u32)),
+            )
+            .optional()
+    }
+
+    pub fn bildmerkmal_speichern(
+        &self,
+        name: &[u8],
+        groesse: u64,
+        mtime_ns: i64,
+        m: (u64, f64, u32, u32),
+    ) -> rusqlite::Result<()> {
+        self.verbindung.execute(
+            "INSERT OR REPLACE INTO bildmerkmale (name, groesse, mtime_ns, dhash, schaerfe, breite, hoehe)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![name, groesse as i64, mtime_ns, m.0 as i64, m.1, m.2 as i64, m.3 as i64],
+        )?;
         Ok(())
     }
 
@@ -651,9 +720,96 @@ pub fn jetzt() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+// ------------------------------------------------------- Sicherungen --
+
+/// Wie viele automatische Sicherungen aufgehoben werden.
+pub const SICHERUNGEN_BEHALTEN: usize = 3;
+
+/// Ordner der Sicherungen (neben der Datenbank).
+pub fn sicherungen_ordner(db: &Path) -> PathBuf {
+    db.parent().unwrap_or(Path::new(".")).join("sicherung")
+}
+
+/// Vorhandene Sicherungen, neueste zuerst: (Datei, Zeit, Größe).
+pub fn sicherungen(db: &Path) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
+    let mut v: Vec<_> = std::fs::read_dir(sicherungen_ordner(db))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".db"))
+                .filter_map(|e| {
+                    let m = e.metadata().ok()?;
+                    Some((e.path(), m.modified().ok()?, m.len()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by_key(|e| std::cmp::Reverse(e.1));
+    v
+}
+
+/// Legt eine Sicherung an, wenn die letzte älter als einen Tag ist, und
+/// entfernt alte. Liefert die neue Sicherung (oder None, wenn keine nötig).
+pub fn sicherung_falls_noetig(db: &Path) -> rusqlite::Result<Option<PathBuf>> {
+    if !db.exists() {
+        return Ok(None);
+    }
+    let alt = sicherungen(db);
+    let tag = std::time::Duration::from_secs(24 * 3600);
+    if alt.first().is_some_and(|(_, t, _)| t.elapsed().map(|e| e < tag).unwrap_or(true)) {
+        return Ok(None);
+    }
+    let ordner = sicherungen_ordner(db);
+    let _ = std::fs::create_dir_all(&ordner);
+    let ziel = ordner.join(format!("dateisortierer-{}.db", jetzt()));
+    Datenbank::oeffnen(db)?.sichern(&ziel)?;
+    for (p, _, _) in sicherungen(db).into_iter().skip(SICHERUNGEN_BEHALTEN) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(Some(ziel))
+}
+
+/// Sicherung zurückholen. Die aktuelle Datenbank wird vorher als
+/// "...-vor-wiederherstellung.db" im Sicherungsordner abgelegt.
+/// Darf nur aufgerufen werden, wenn keine Verbindung offen ist.
+pub fn sicherung_zurueckholen(db: &Path, sicherung: &Path) -> std::io::Result<()> {
+    let ordner = sicherungen_ordner(db);
+    std::fs::create_dir_all(&ordner)?;
+    if db.exists() {
+        // beschädigte Datei evtl. nicht lesbar -> einfach kopieren
+        let _ = std::fs::copy(db, ordner.join(format!("vor-wiederherstellung-{}.db.alt", jetzt())));
+    }
+    for endung in ["-wal", "-shm"] {
+        let mut p = db.as_os_str().to_owned();
+        p.push(endung);
+        let _ = std::fs::remove_file(PathBuf::from(p));
+    }
+    std::fs::copy(sicherung, db)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pruefen_sichern_zurueckholen() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("db.sqlite");
+        let db = Datenbank::oeffnen(&p).unwrap();
+        db.einstellung_setzen("x", Some("1")).unwrap();
+        assert_eq!(db.pruefen().unwrap(), None);
+        drop(db);
+        let s = sicherung_falls_noetig(&p).unwrap().unwrap();
+        assert!(s.exists());
+        assert!(sicherung_falls_noetig(&p).unwrap().is_none(), "höchstens eine pro Tag");
+        let db = Datenbank::oeffnen(&p).unwrap();
+        db.einstellung_setzen("x", Some("2")).unwrap();
+        db.verkleinern().unwrap();
+        drop(db);
+        sicherung_zurueckholen(&p, &s).unwrap();
+        let db = Datenbank::oeffnen(&p).unwrap();
+        assert_eq!(db.einstellung("x").unwrap().as_deref(), Some("1"));
+    }
 
     #[test]
     fn schema_und_grundfunktionen() {

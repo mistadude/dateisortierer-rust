@@ -1,5 +1,5 @@
 PROJEKT: Dateisortierer mit Duplikaterkennung
-Stand: 20.12.2026 | Version der Anforderungen: 1.4 (FREIGEGEBEN)
+Stand: 21.12.2026 | Version der Anforderungen: 1.5 (FREIGEGEBEN)
 Änderungen ab jetzt nur mit Eintrag im Entscheidungsprotokoll und neuer
 Versionsnummer (1.1, 1.2 ...).
 Prioritäten: [M] = Muss (Version 1), [S] = Soll (später), [K] = Kann
@@ -165,8 +165,9 @@ F27 [M] Dokumente: Für die Einordnung wird zuerst der vorhandene Text
         wird in einem Hilfsprozess mit Zeitlimit gelesen. (geändert 1.3)
         Texterkennung (OCR) für gescannte Dokumente: siehe F35 (1.4).
 F28 [M] Themen-Sortierung: Das Thema wird als Ebene unter der Kategorie
-        eingefügt, damit Zusammengehöriges zusammenliegt. Für Version 1
-        sind es vier Themen (geändert 1.3, Wunsch Auftraggeber):
+        eingefügt, damit Zusammengehöriges zusammenliegt.
+        (geändert 1.5: Alltags-Themen und eigene Themen, siehe F36; die
+        folgende Liste galt bis 0.7:)
           Screenshots (Bildschirminhalte, Memes) -> Ziel\Fotos\Screenshots\JJJJ\MM\
           Eigene Fotos (Personen, Landschaften, Objekte)
                                           -> Ziel\Fotos\Eigene Fotos\JJJJ\MM\
@@ -175,8 +176,8 @@ F28 [M] Themen-Sortierung: Das Thema wird als Ebene unter der Kategorie
         Eingeordnet wird nach Inhalt, nicht nach Dateityp: das Foto einer
         Rechnung kommt zu den Rechnungen. Weitere Themen: später [S].
         Andere Dateiarten (Videos, Musik, Archive) bleiben unberührt.
-F29 (verworfen 0.8) Urlaubserkennung über GPS/Datum. Grund: Bedienung
-        soll einfach bleiben. Urlaubsfotos erkennt nur die KI (F28).
+F29 [M] Reisen und Ereignisse über Aufnahmeort (GPS) und -zeit. (verworfen
+        0.8; wieder aufgenommen 1.5, Wunsch Auftraggeber -> F37)
 F30 [-] Wahl eines Sprachmodells: ENTFÄLLT mit 1.4 (Wunsch Auftraggeber).
         Bildmodell + Texterkennung + Rückfrage ersetzen das Sprachmodell
         (schneller, kleiner Download, einfacher). Der Code bleibt
@@ -206,6 +207,42 @@ F33 [M] Jede Quarantäne führt ein eigenes Journal auf der Festplatte
         jedem Computer, auch ohne dessen Datenbank. "Quarantäne verwalten"
         findet Quarantänen in gewählten Ordnern, an bekannten Orten und
         auf angeschlossenen Laufwerken. (neu 1.1)
+
+--- Alltags-Themen und Metadaten (neu 1.5, Version 0.8) ---
+F36 [M] Themen-Auswahl vor der KI-Sortierung. Eingebaut:
+          Fotos: eigene Fotos bleiben in Fotos\JJJJ\MM (kein eigener
+          Ordner). Herausgefiltert werden Screenshots/Memes, Messenger-
+          Bilder, Dokument-Fotos, auf Wunsch Selfies.
+          Dokumente: Rechnungen/Belege, Verträge, Versicherung, Bank und
+          Finanzen, Steuer und Behörden, Arbeit und Gehalt, Gesundheit.
+        Themen sind an-/abwählbar; eigene Themen mit Name, Beschreibung
+        (für das Bildmodell) und Stichwörtern (für Dokumente). Die Auswahl
+        wird gespeichert; ändert sie sich, werden betroffene Dateien neu
+        bewertet. Ziel: Ziel\Fotos\<Thema>\JJJJ\MM bzw.
+        Ziel\Dokumente\<Thema>\JJJJ. Stichwörter DE und EN.
+F37 [M] Reisen und Ereignisse: Zuhause = häufigster Aufnahmeort. Fotoserien
+        weit weg von zuhause (> 60 km, mehrere Tage) werden als Reise,
+        dichte Serien innerhalb eines Tages (auch ohne GPS) als Ereignis
+        vorgeschlagen, mit Namen aus einer eingebauten Offline-Ortsdatenbank
+        (GeoNames, CC BY 4.0), z. B. "2023-08-12 Italien (Rom, Florenz)".
+        Der Nutzer bestätigt, benennt um oder lehnt ab. Ziel:
+        Fotos\Reisen und Ereignisse\JJJJ\<Name>.
+F38 [M] Metadaten beim Sortieren: Fotos und Videos nach Aufnahmedatum (EXIF,
+        MP4/MOV), Dokumente nach Erstelldatum (PDF, DOCX, ODT), Musik nach
+        Interpret und Album (Tags, abschaltbar). Offensichtlich falsche
+        Kamerazeiten (vor 1990, 01.01.2000 0 Uhr u. ä., Zukunft) werden
+        nicht verwendet und in der Vorschau genannt.
+F39 [M] Messenger-Bilder (WhatsApp, Signal, Telegram) über Namensmuster,
+        Ordner und fehlende Kamera-Daten; Selfies über die Frontkamera.
+F40 [M] Ähnliche Fotos: verkleinerte oder neu gespeicherte Kopien und
+        Serienbilder (gleiche Kamera, max. 2 s Abstand) werden über einen
+        Bild-Fingerabdruck gefunden. Vorschlag zum Behalten: bei Serien
+        das schärfste, sonst das größte Original mit Kamera-Daten. Die
+        übrigen gehen nach Vorschau und Bestätigung in die Quarantäne (S2).
+F41 [M] Standort-Prüfung (Datenschutz): Liste der Fotos und Videos mit
+        genauem Aufnahmeort (mit Ortsnamen). Für JPEG-Fotos können Kopien
+        ohne Standort in einem gewählten Ordner erstellt werden; das
+        Original bleibt unverändert.
 
 === 3. SICHERHEIT DER DATEIEN ===
 S1  [M] Standardmodus ist Trockenlauf: zeigt nur, was passieren würde.
@@ -359,6 +396,25 @@ N18 [M] Cloud-synchronisierte Ordner (OneDrive, Dropbox, Google Drive) unter
         Pfaden (z. B. Dropbox, Google Drive) kann die Warnung ausbleiben.
         (neu 0.5)
 
+--- Betrieb (neu 1.5, Version 0.8) ---
+N21 [M] Protokolldatei (protokoll.txt im Datenordner, begrenzt auf 2 MB)
+        und Absturzbericht (absturz.txt). Nach einem Absturz weist das
+        Programm beim nächsten Start darauf hin.
+N22 [M] Die Datenbank wird beim Start geprüft und einmal täglich gesichert
+        (3 Sicherungen). Ist sie beschädigt, bietet das Programm an, eine
+        Sicherung zurückzuholen. In den Einstellungen: verkleinern,
+        Sicherung zurückholen.
+N23 [M] Während langer Vorgänge geht der Computer nicht in den Ruhezustand
+        (Bildschirm darf aus).
+N24 [M] Schriftgröße einstellbar (70-250 %, auch Strg +/-/0); Bedienung
+        mit der Tastatur (Tab, Leertaste, Eingabe, Esc schließt Dialoge).
+N25 [M] Die Vorschau hat eine Suche, einen Filter nach Kategorie/Thema und
+        eine Ordneransicht (Anzahl und Größe je Zielordner).
+N26 [M] Auf der Startseite erinnert das Programm an Dateien in der
+        Quarantäne (Anzahl, Größe, Alter; ab 30 Tagen mit Hinweis).
+N27 [M] Automatische Tests der Oberfläche (egui_kittest) laufen bei jedem
+        Bau mit.
+
 === 5. AUSDRÜCKLICH NICHT IM UMFANG ===
 X1  Keine Cloud-Synchronisation, kein Netzwerkzugriff. Das Programm steuert
     keine Cloud-Programme (z. B. Synchronisation pausieren); es erkennt
@@ -473,6 +529,13 @@ Datum      | Entscheidung                                   | Begründung       
 21.12.2026 | Kein Sprachmodell mehr; Bildmodell + OCR + Rückfrage | schneller, kleiner, Nutzer entscheidet  | Auftraggeber
 21.12.2026 | Rückfrage: Vorschaubilder einzeln an-/abwählbar | Wunsch Auftraggeber                          | Auftraggeber
 21.12.2026 | Darstellung hell/dunkel                        | Wunsch Auftraggeber                           | Auftraggeber
+21.12.2026 | Alltags-Themen + eigene Themen (F36)           | Wunsch Auftraggeber                           | Auftraggeber
+21.12.2026 | GPS/Reisen wieder aufgenommen (F29 -> F37)     | Wunsch Auftraggeber                           | Auftraggeber
+21.12.2026 | Metadaten, Ähnliche, Standort (F38-F41)        | Sammelliste                                   | Auftraggeber
+21.12.2026 | Robustheit/Bedienung (N21-N27)                 | Analyse Claude, Auswahl Auftraggeber          | Claude + Auftraggeber
+21.12.2026 | Eine ausführbare Datei bleibt (Oberfläche nur im Code aufgeteilt) | Übersicht im Programmordner | Auftraggeber
+21.12.2026 | Hilfsprogramm testdaten nicht mehr im Paket    | Programmordner übersichtlich                  | Auftraggeber
+21.12.2026 | A4: zwei Laufzeiten bleiben (Candle + rten)    | beide reines Rust, getrennte Aufgaben         | Claude
 
 === 8. ÄNDERUNGSVERLAUF ===
 0.1  17.12.2026  Erste Fassung (Claude)
@@ -492,3 +555,9 @@ Datum      | Entscheidung                                   | Begründung       
 1.4  21.12.2026  KI-Update 0.7: Sprachmodell entfällt (F30), Rückfrage mit
                  Vorschaubildern (F34), Texterkennung (F35), Darstellung
                  hell/dunkel (N20)
+1.5  21.12.2026  Update 0.8 / M7: Alltags-Themen und eigene Themen (F36),
+                 Reisen und Ereignisse (F29 -> F37), Metadaten (F38),
+                 Messenger/Selfies (F39), ähnliche Fotos (F40),
+                 Standort-Prüfung (F41), Protokoll, Datenbank-Sicherung,
+                 Ruhezustand, Schriftgröße, Vorschau-Suche, Quarantäne-
+                 Erinnerung, Oberflächen-Tests (N21-N27)

@@ -58,11 +58,44 @@ jobs:
         run: |
           echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
 
+      # Ortsnamen für "Reisen und Ereignisse" (GeoNames, CC BY 4.0) –
+      # werden in das Programm eingebaut, kein zusätzlicher Download nötig
+      - name: Ortsdatenbank aus dem Zwischenspeicher
+        id: orte
+        uses: actions/cache@v4
+        with:
+          path: orte
+          key: orte-v1  # bei Änderung von orte_holen.py hochzählen
+          enableCrossOsArchive: true
+
+      - name: Ortsdatenbank erzeugen (GeoNames)
+        if: steps.orte.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          pip install --quiet pycountry
+          mkdir -p orte
+          python werkzeuge/ki/orte_holen.py orte/orte.tsv
+
+      - name: Ortsdatenbank einbinden
+        shell: bash
+        run: |
+          if [ -s orte/orte.tsv ]; then
+            echo "DATEISORTIERER_ORTE=$PWD/orte/orte.tsv" >> "$GITHUB_ENV"
+            wc -l orte/orte.tsv
+          else
+            echo "::warning::Ortsdatenbank fehlt – Reisen werden nur mit Datum benannt"
+          fi
+
       - name: Tests
         run: cargo test --workspace
 
       - name: Programm bauen
-        run: cargo build --release -p app -p testdaten
+        run: cargo build --release -p app
+
+      - name: Lizenzen der Bausteine zusammenstellen
+        shell: bash
+        run: python werkzeuge/paket/lizenzen.py LIZENZEN.txt
 
       # KI unter Windows mit echten Modellen prüfen (Modelle aus dem
       # Zwischenspeicher des Jobs "modelle"; fehlen sie, entfällt der Test)
@@ -90,15 +123,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path paket/Dateisortierer | Out-Null
           Copy-Item target/release/dateisortierer.exe paket/Dateisortierer/Dateisortierer.exe
-          Copy-Item target/release/testdaten.exe paket/Dateisortierer/testdaten.exe
-          Copy-Item LIESMICH.txt paket/Dateisortierer/
+          Copy-Item LIESMICH.txt, ANLEITUNG.txt, LIZENZEN.txt paket/Dateisortierer/
           Compress-Archive -Path paket/Dateisortierer -DestinationPath Dateisortierer-windows.zip
 
       - name: Paket packen (Linux)
         if: matrix.name == 'linux'
         run: |
           mkdir -p paket/Dateisortierer
-          cp target/release/dateisortierer target/release/testdaten LIESMICH.txt paket/Dateisortierer/
+          cp target/release/dateisortierer LIESMICH.txt ANLEITUNG.txt LIZENZEN.txt paket/Dateisortierer/
           tar -czf Dateisortierer-linux.tar.gz -C paket Dateisortierer
 
       - name: Als Artifact ablegen

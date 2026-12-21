@@ -15,7 +15,7 @@ use candle_core::{DType, Device, Tensor, D};
 use candle_nn::{Module, VarBuilder};
 use candle_transformers::models::siglip;
 
-use crate::thema::{Befund, Thema};
+use crate::thema::{Befund, Katalog, Thema, DOKUMENTFOTOS, MESSENGER, SCREENSHOTS, SELFIES};
 
 /// Gruppen von Beschreibungen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,7 @@ pub const BESCHREIBUNGEN: &[(Gruppe, &str)] = &[
 const GROESSE: u32 = 224;
 
 /// Anteile (Summe der Wahrscheinlichkeiten) je Gruppe.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Anteile {
     pub bildschirm: f32,
     pub foto: f32,
@@ -75,6 +75,10 @@ pub struct Anteile {
     pub vertrag: f32,
     pub dokument: f32,
     pub sonstiges: f32,
+    /// Anteil "a selfie" (Teil von `foto`)
+    pub selfie: f32,
+    /// Anteile der eigenen Foto-Themen (Reihenfolge wie im Katalog)
+    pub eigene: Vec<f32>,
 }
 
 impl Anteile {
@@ -86,8 +90,11 @@ impl Anteile {
 
 pub struct Bildmodell {
     vision: siglip::VisionModel,
-    /// normierte Text-Merkmale [n, d]
+    /// normierte Text-Merkmale [n, d]: feste Beschreibungen, dann eigene
     texte: Tensor,
+    /// je zusätzlicher Beschreibung: Index des eigenen Themas
+    zusatz: Vec<usize>,
+    eigene_anzahl: usize,
     skala: f32,
     versatz: f32,
     geraet: Device,
@@ -98,13 +105,23 @@ fn fehler(e: impl std::fmt::Display) -> String {
 }
 
 impl Bildmodell {
-    /// Lädt das Modell. `cache`: Ordner für die Text-Merkmale.
+    /// Lädt das Modell. `cache`: Ordner für die Text-Merkmale. `eigene`:
+    /// Beschreibungen je eigenem Foto-Thema (aus dem Katalog).
     pub fn laden(
         gewichte: &Path,
         tokenizer: &Path,
         konfiguration: &Path,
         cache: Option<&Path>,
+        eigene: &[Vec<String>],
     ) -> Result<Self, String> {
+        let mut texte_alle: Vec<String> = BESCHREIBUNGEN.iter().map(|(_, b)| b.to_string()).collect();
+        let mut zusatz = Vec::new();
+        for (i, liste) in eigene.iter().enumerate() {
+            for b in liste {
+                texte_alle.push(b.clone());
+                zusatz.push(i);
+            }
+        }
         let geraet = Device::Cpu;
         let cfg: siglip::Config =
             serde_json::from_str(&std::fs::read_to_string(konfiguration).map_err(fehler)?).map_err(fehler)?;
@@ -116,7 +133,7 @@ impl Bildmodell {
         let cache_datei: Option<PathBuf> = cache.map(|c| {
             let meta = std::fs::metadata(gewichte).ok();
             let mut h = blake3::Hasher::new();
-            for (_, b) in BESCHREIBUNGEN {
+            for b in &texte_alle {
                 h.update(b.as_bytes());
                 h.update(b"\n");
             }
@@ -124,7 +141,7 @@ impl Bildmodell {
             h.update(format!("{:?}", meta.and_then(|m| m.modified().ok())).as_bytes());
             c.join(format!("siglip_texte_{}.bin", &h.finalize().to_hex()[..16]))
         });
-        let n = BESCHREIBUNGEN.len();
+        let n = texte_alle.len();
         let gespeichert = cache_datei.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| {
             if b.is_empty() || b.len() % (4 * n) != 0 {
                 return None;
@@ -136,7 +153,7 @@ impl Bildmodell {
         let texte = match gespeichert {
             Some(t) => t,
             None => {
-                let t = Self::texte_berechnen(&cfg, &vb, tokenizer, &geraet)?;
+                let t = Self::texte_berechnen(&cfg, &vb, tokenizer, &geraet, &texte_alle)?;
                 if let Some(p) = &cache_datei {
                     if let Ok(v) = t.flatten_all().and_then(|x| x.to_vec1::<f32>()) {
                         let b: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -150,7 +167,7 @@ impl Bildmodell {
             }
         };
         let vision = siglip::VisionModel::new(&cfg.vision_config, true, vb.pp("vision_model")).map_err(fehler)?;
-        Ok(Bildmodell { vision, texte, skala, versatz, geraet })
+        Ok(Bildmodell { vision, texte, zusatz, eigene_anzahl: eigene.len(), skala, versatz, geraet })
     }
 
     fn texte_berechnen(
@@ -158,12 +175,13 @@ impl Bildmodell {
         vb: &VarBuilder,
         tokenizer: &Path,
         geraet: &Device,
+        texte: &[String],
     ) -> Result<Tensor, String> {
         let tok = tokenizers::Tokenizer::from_file(tokenizer).map_err(fehler)?;
         let laenge = cfg.text_config.max_position_embeddings;
         let pad = tok.token_to_id("<pad>").unwrap_or(cfg.text_config.pad_token_id);
-        let mut ids: Vec<u32> = Vec::with_capacity(BESCHREIBUNGEN.len() * laenge);
-        for (_, b) in BESCHREIBUNGEN {
+        let mut ids: Vec<u32> = Vec::with_capacity(texte.len() * laenge);
+        for b in texte {
             // SigLIP 2 wurde mit klein geschriebenen Texten trainiert
             let enc = tok.encode(b.to_lowercase(), true).map_err(fehler)?;
             let mut v: Vec<u32> = enc.get_ids().to_vec();
@@ -171,7 +189,7 @@ impl Bildmodell {
             v.resize(laenge, pad);
             ids.extend(v);
         }
-        let ids = Tensor::from_vec(ids, (BESCHREIBUNGEN.len(), laenge), geraet).map_err(fehler)?;
+        let ids = Tensor::from_vec(ids, (texte.len(), laenge), geraet).map_err(fehler)?;
         let modell = siglip::TextModel::new(&cfg.text_config, vb.pp("text_model")).map_err(fehler)?;
         let t = modell.forward(&ids).map_err(fehler)?;
         normieren(&t).map_err(fehler)
@@ -210,8 +228,16 @@ impl Bildmodell {
         Ok(p.into_iter()
             .zip(m)
             .map(|(zeile, merkmal)| {
-                let mut a = Anteile::default();
-                for ((gruppe, _), w) in BESCHREIBUNGEN.iter().zip(zeile) {
+                let mut a = Anteile { eigene: vec![0.0; self.eigene_anzahl], ..Default::default() };
+                for (k, w) in zeile.iter().enumerate().skip(BESCHREIBUNGEN.len()) {
+                    if let Some(&t) = self.zusatz.get(k - BESCHREIBUNGEN.len()) {
+                        a.eigene[t] += w;
+                    }
+                }
+                for ((gruppe, text), w) in BESCHREIBUNGEN.iter().zip(zeile) {
+                    if *text == "a selfie" {
+                        a.selfie += w;
+                    }
                     match gruppe {
                         Gruppe::Bildschirm => a.bildschirm += w,
                         Gruppe::Foto => a.foto += w,
@@ -273,31 +299,28 @@ pub enum Urteil {
     Fertig(Befund),
     /// Dokumentartig: Texterkennung soll entscheiden (sonst gilt der Befund).
     Dokument(Befund),
-    /// Unsicher: bleibt liegen bzw. kommt in die Rückfrage [F34].
+    /// Unsicher: kommt in die Rückfrage [F34] (sonst bleibt es liegen).
     Offen(Befund),
 }
 
-/// Regeln (Stufe 1) und Bildmodell (Stufe 2) zusammenführen.
-pub fn zusammenfuehren(m: &crate::regeln::Bildmerkmale, a: &Anteile) -> Urteil {
+/// Ab diesem Anteil gilt ein eigenes Foto-Thema als erkannt; darüber ab
+/// EIGEN_FRAGEN wird nachgefragt.
+pub const EIGEN_SICHER: f32 = 0.5;
+pub const EIGEN_FRAGEN: f32 = 0.2;
+
+/// Regeln und Bildmodell zusammenführen (Version 0.8: Alltags-Themen).
+pub fn zusammenfuehren(m: &crate::regeln::Bildmerkmale, a: &Anteile, kat: &Katalog) -> Urteil {
     let pz = |x: f32| (x * 100.0).round() as u32;
+    let screen = kat.hat(SCREENSHOTS);
     let dok = a.dokumentartig();
     if dok >= 0.5 {
-        // Inhalt geht vor: Foto einer Rechnung -> Rechnungen
-        let anteil_r = a.rechnung / dok;
-        let anteil_v = a.vertrag / dok;
-        let ersatz = if dok >= 0.75 && anteil_r >= 0.7 {
+        // Inhalt geht vor: Foto einer Rechnung -> Texterkennung -> Rechnungen
+        let ersatz = if kat.hat(DOKUMENTFOTOS) {
             Befund::neu(
-                Thema::Rechnung,
-                dok * anteil_r,
+                Thema::neu(DOKUMENTFOTOS),
+                dok.min(0.9),
                 2,
-                format!("sieht aus wie eine Rechnung ({} %)", pz(dok * anteil_r)),
-            )
-        } else if dok >= 0.75 && anteil_v >= 0.7 {
-            Befund::neu(
-                Thema::Vertrag,
-                dok * anteil_v,
-                2,
-                format!("sieht aus wie ein Vertrag ({} %)", pz(dok * anteil_v)),
+                format!("Foto/Scan eines Dokuments ({} %)", pz(dok)),
             )
         } else {
             Befund::unklar(2, format!("Dokument, Art unklar ({} %)", pz(dok)))
@@ -305,47 +328,79 @@ pub fn zusammenfuehren(m: &crate::regeln::Bildmerkmale, a: &Anteile) -> Urteil {
         return Urteil::Dokument(ersatz);
     }
     if a.sonstiges >= 0.6 && !m.name_screenshot && m.kamera.is_none() {
-        // Grafik, Zeichnung, Logo, Muster: keins der Themen
         return Urteil::Offen(Befund::unklar(2, format!("Grafik/Zeichnung ({} %)", pz(a.sonstiges))));
     }
-    if m.name_screenshot && a.bildschirm >= 0.2 {
+    if screen && m.name_screenshot && a.bildschirm >= 0.2 {
         return Urteil::Fertig(Befund::neu(
-            Thema::Screenshot,
+            Thema::neu(SCREENSHOTS),
             0.95_f32.max(a.bildschirm),
             2,
             "Dateiname und Bildinhalt: Screenshot",
         ));
     }
-    if let Some(k) = &m.kamera {
-        if a.foto >= a.bildschirm {
-            return Urteil::Fertig(Befund::neu(
-                Thema::Foto,
-                0.9_f32.max(a.foto),
+    let bildschirm = a.bildschirm >= 0.75 || (m.bildschirmmass && a.bildschirm >= 0.5);
+    if bildschirm && m.kamera.is_none() {
+        return Urteil::Fertig(if screen {
+            Befund::neu(
+                Thema::neu(SCREENSHOTS),
+                a.bildschirm.max(if m.bildschirmmass { 0.8 } else { 0.0 }),
                 2,
-                format!("Kamera-Daten ({k}) und Bildinhalt: Foto"),
-            ));
-        }
-        // Kamera, aber Bildschirm-Inhalt: abfotografierter Bildschirm?
-        return Urteil::Offen(Befund::unklar(2, format!("Kamera-Foto mit Bildschirm-Inhalt ({} %)", pz(a.bildschirm))));
+                format!("Bildinhalt: Screenshot/Meme ({} %)", pz(a.bildschirm)),
+            )
+        } else {
+            Befund::unklar(2, "Screenshot (Thema nicht gewählt)")
+        });
     }
-    if a.bildschirm >= 0.75 || (m.bildschirmmass && a.bildschirm >= 0.5) {
+    // Messenger-Bilder: Name/Ordner und keine Kamera-Daten
+    if m.messenger && kat.hat(MESSENGER) {
         return Urteil::Fertig(Befund::neu(
-            Thema::Screenshot,
-            a.bildschirm.max(if m.bildschirmmass { 0.8 } else { 0.0 }),
-            2,
-            format!("Bildinhalt: Screenshot/Meme ({} %)", pz(a.bildschirm)),
+            Thema::neu(MESSENGER),
+            0.85,
+            1,
+            "Messenger-Bild (Name, keine Kamera-Daten)",
         ));
     }
-    if a.foto >= 0.75 && !m.bildschirmmass {
-        return Urteil::Fertig(Befund::neu(Thema::Foto, a.foto, 2, format!("Bildinhalt: Foto ({} %)", pz(a.foto))));
+    let foto = m.kamera.is_some() || a.foto >= 0.75;
+    if foto {
+        // eigene Foto-Themen (z. B. "Hund") – das stärkste
+        let eigen: Vec<_> = kat.eigene_fotothemen().collect();
+        if let Some((i, &p)) = a.eigene.iter().enumerate().max_by(|x, y| x.1.total_cmp(y.1)) {
+            if let Some(d) = eigen.get(i) {
+                if p >= EIGEN_SICHER {
+                    return Urteil::Fertig(Befund::neu(
+                        d.thema(),
+                        p.max(SCHWELLE_EIGEN),
+                        2,
+                        format!("sieht aus wie „{}“ ({} %)", d.name, pz(p)),
+                    ));
+                }
+                if p >= EIGEN_FRAGEN {
+                    return Urteil::Offen(Befund::foto(0.5, 2, format!("vielleicht „{}“ ({} %)", d.name, pz(p))));
+                }
+            }
+        }
+        if kat.hat(SELFIES) && (m.aufnahme.kamera.frontkamera() || a.selfie >= 0.5) {
+            return Urteil::Fertig(Befund::neu(Thema::neu(SELFIES), 0.85, 2, "Selfie (Frontkamera bzw. Bildinhalt)"));
+        }
+        let grund = match &m.kamera {
+            Some(k) => format!("eigenes Foto (Kamera {k})"),
+            None => format!("Bildinhalt: Foto ({} %)", pz(a.foto)),
+        };
+        return Urteil::Fertig(Befund::foto(0.9_f32.max(a.foto), 2, grund));
     }
-    let ersatz = if m.name_screenshot {
-        Befund::neu(Thema::Screenshot, 0.7, 2, "Dateiname deutet auf Screenshot hin")
+    if m.kamera.is_some() {
+        return Urteil::Offen(Befund::unklar(2, format!("Kamera-Foto mit Bildschirm-Inhalt ({} %)", pz(a.bildschirm))));
+    }
+    let ersatz = if m.name_screenshot && screen {
+        Befund::neu(Thema::neu(SCREENSHOTS), 0.7, 2, "Dateiname deutet auf Screenshot hin")
     } else {
         Befund::unklar(2, format!("unsicher (Screenshot {} %, Foto {} %)", pz(a.bildschirm), pz(a.foto)))
     };
     Urteil::Offen(ersatz)
 }
+
+/// Mindest-Sicherheit für erkannte eigene Themen (damit sie übernommen werden).
+const SCHWELLE_EIGEN: f32 = crate::thema::SCHWELLE;
 
 #[cfg(test)]
 mod tests {
@@ -353,21 +408,36 @@ mod tests {
     use crate::regeln::Bildmerkmale;
 
     fn a(b: f32, f: f32, r: f32, v: f32, d: f32) -> Anteile {
-        Anteile { bildschirm: b, foto: f, rechnung: r, vertrag: v, dokument: d, sonstiges: 0.0 }
+        Anteile { bildschirm: b, foto: f, rechnung: r, vertrag: v, dokument: d, ..Default::default() }
     }
 
     #[test]
     fn regeln_und_bildmodell() {
+        let kat = Katalog::standard();
         let kamera = Bildmerkmale { kamera: Some("Canon".into()), ..Default::default() };
         let leer = Bildmerkmale::default();
-        // Kamera-Foto einer Rechnung: Inhalt geht vor
-        assert!(matches!(zusammenfuehren(&kamera, &a(0.0, 0.1, 0.85, 0.0, 0.05)),
-            Urteil::Dokument(b) if b.thema == Thema::Rechnung));
-        assert!(matches!(zusammenfuehren(&kamera, &a(0.1, 0.9, 0.0, 0.0, 0.0)),
-            Urteil::Fertig(b) if b.thema == Thema::Foto));
-        assert!(matches!(zusammenfuehren(&leer, &a(0.9, 0.1, 0.0, 0.0, 0.0)),
-            Urteil::Fertig(b) if b.thema == Thema::Screenshot));
-        assert!(matches!(zusammenfuehren(&leer, &a(0.5, 0.5, 0.0, 0.0, 0.0)),
-            Urteil::Offen(b) if b.thema == Thema::Unklar));
+        // Kamera-Foto einer Rechnung: Inhalt geht vor -> Texterkennung
+        assert!(matches!(zusammenfuehren(&kamera, &a(0.0, 0.1, 0.85, 0.0, 0.05), &kat), Urteil::Dokument(_)));
+        assert!(matches!(zusammenfuehren(&kamera, &a(0.1, 0.9, 0.0, 0.0, 0.0), &kat),
+            Urteil::Fertig(b) if b.thema == Thema::foto()));
+        assert!(matches!(zusammenfuehren(&leer, &a(0.9, 0.1, 0.0, 0.0, 0.0), &kat),
+            Urteil::Fertig(b) if b.thema.kennung() == SCREENSHOTS));
+        assert!(matches!(zusammenfuehren(&leer, &a(0.5, 0.5, 0.0, 0.0, 0.0), &kat),
+            Urteil::Offen(b) if b.thema.ist_unklar()));
+        let wa = Bildmerkmale { messenger: true, ..Default::default() };
+        assert!(matches!(zusammenfuehren(&wa, &a(0.1, 0.9, 0.0, 0.0, 0.0), &kat),
+            Urteil::Fertig(b) if b.thema.kennung() == MESSENGER));
+    }
+
+    #[test]
+    fn eigene_themen() {
+        let mut kat = Katalog::standard();
+        kat.themen.push(crate::thema::ThemaDef::eigenes("Hund", crate::thema::Art::Foto, "unser Hund", ""));
+        let kamera = Bildmerkmale { kamera: Some("Canon".into()), ..Default::default() };
+        let mut x = a(0.0, 0.9, 0.0, 0.0, 0.0);
+        x.eigene = vec![0.7];
+        assert!(matches!(zusammenfuehren(&kamera, &x, &kat), Urteil::Fertig(b) if b.thema.kennung() == "eigen:hund"));
+        x.eigene = vec![0.3];
+        assert!(matches!(zusammenfuehren(&kamera, &x, &kat), Urteil::Offen(_)));
     }
 }

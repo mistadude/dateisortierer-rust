@@ -2,3 +2,6 @@
 /paket
 *.zip
 *.tar.gz
+/orte
+/LIZENZEN.txt
+__pycache__/
