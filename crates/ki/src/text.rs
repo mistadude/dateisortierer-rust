@@ -84,8 +84,17 @@ fn seitenbild_direkt(pfad: &Path) -> Option<Vec<u8>> {
             return None;
         }
         let filter = b.filters.clone().unwrap_or_default();
-        if filter.iter().any(|f| f == "DCTDecode") {
-            return Some(b.content.to_vec());
+        if filter.last().is_some_and(|f| f == "DCTDecode") {
+            // JPEG; vorgeschaltete Filter (z. B. ASCII85, Flate) zuerst lösen
+            let davor: Vec<lopdf::Object> =
+                filter[..filter.len() - 1].iter().map(|f| lopdf::Object::Name(f.as_bytes().to_vec())).collect();
+            if davor.is_empty() {
+                return Some(b.content.to_vec());
+            }
+            let mut d = b.origin_dict.clone();
+            d.set("Filter", lopdf::Object::Array(davor));
+            d.remove(b"DecodeParms");
+            return lopdf::Stream::new(d, b.content.to_vec()).decompressed_content().ok();
         }
         // unkomprimiert oder Flate, 8 Bit, RGB oder Grau
         if b.bits_per_component != Some(8) || filter.iter().any(|f| f != "FlateDecode") {
