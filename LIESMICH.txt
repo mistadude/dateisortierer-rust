@@ -1,5 +1,5 @@
-DATEISORTIERER – Version 0.6 (Meilenstein M6: KI-Themen)
-========================================================
+DATEISORTIERER – Version 0.7 (KI-Update)
+========================================
 
 ABLAUF
 1. Ordner wählen (auch ganze Laufwerke, auch USB-Festplatten).
@@ -36,31 +36,36 @@ Startseite). Erkannt werden – auf Deutsch und Englisch:
   Eigene Fotos (Personen, Landschaften)  -> Fotos\Eigene Fotos\JJJJ\MM
   Rechnungen (auch Fotos von Rechnungen) -> Dokumente\Rechnungen\JJJJ
   Verträge                               -> Dokumente\Verträge\JJJJ
-Unklare Dateien bleiben, wo sie sind. HEIC- und RAW-Fotos werden
-übersprungen. Die Vorschläge erscheinen erst in einer Vorschau; einzelne
-lassen sich mit "Weglassen" ausnehmen. Ergebnisse werden gespeichert –
-ein Abbruch ist jederzeit möglich, beim nächsten Mal geht es weiter.
+Die KI arbeitet mit Kamera-Daten, Dateinamen, einem Bildmodell und einer
+Texterkennung (liest Text in Fotos und Scans von Rechnungen/Verträgen).
+HEIC- und RAW-Fotos werden übersprungen.
+
+RÜCKFRAGE: Was die KI nicht sicher erkennt, zeigt sie dir danach als
+Vorschaubilder – ähnliche Bilder in einer Gruppe. Bilder anklicken, um
+sie ab- oder anzuwählen, dann das Thema wählen (oder "Nichts davon").
+Die KI merkt sich deine Antworten, ordnet ähnliche Bilder gleich mit ein
+und fragt beim nächsten Mal nicht erneut. "Gruppe überspringen" lässt
+die Dateien diesmal liegen; "Fertig – zur Vorschau" beendet die Fragen.
+Unklare Dateien bleiben, wo sie sind.
+
+Danach erscheinen die Vorschläge in einer Vorschau; einzelne lassen sich
+mit "Weglassen" ausnehmen. Ergebnisse werden gespeichert – ein Abbruch
+ist jederzeit möglich, beim nächsten Mal geht es weiter.
 
 Die KI braucht den Ordner "modelle" neben dem Programm. Er wird getrennt
-heruntergeladen (ZIP-Dateien "Dateisortierer-modelle-..."), weil die
-Modelle groß sind:
-  -bild.zip        Bildmodell (etwa 0,8 GB) – immer nötig
-  -schnell.zip     Sprachmodell Qwen3.5 0.8B (etwa 0,8 GB)
-  -gruendlich.zip  Sprachmodell Qwen3.5 2B (etwa 1,9 GB)
-Alle gewünschten ZIP-Dateien in den Ordner "Dateisortierer" entpacken,
-sodass dort ein Ordner "modelle" entsteht. Unter "Einstellungen" (oder in
-der KI-Ansicht) wird das Sprachmodell gewählt; das Programm empfiehlt
-eines passend zum Arbeitsspeicher. "Nur schnelle Erkennung" arbeitet
-ohne Sprachmodell: schneller, aber mehr Dateien bleiben unklar.
-Ohne Ordner "modelle" funktioniert alles andere wie gewohnt; die KI
-nutzt dann nur Kamera-Daten, Dateinamen und Stichwörter.
+heruntergeladen (ZIP-Datei "Dateisortierer-modelle.zip", etwa 0,8 GB)
+und in den Ordner "Dateisortierer" entpackt, sodass dort ein Ordner
+"modelle" entsteht. Ohne diesen Ordner funktioniert alles andere wie
+gewohnt; die KI nutzt dann nur Kamera-Daten, Dateinamen und Stichwörter.
 Rückgängig: wie beim Sortieren über "Verlauf".
 
 EINSTELLUNGEN
 - Ausgeschlossene Ordner: werden beim Suchen und Sortieren übersprungen.
 - Bevorzugte Ordner: Duplikate darin werden bevorzugt behalten.
 - Ort der Quarantäne, Speicherort der Datenbank.
-- KI: Sprachmodell wählen; gespeicherte KI-Ergebnisse vergessen.
+- Darstellung: hell, dunkel oder wie das System.
+- KI: zeigt, welche Modelle vorhanden sind; gespeicherte Ergebnisse und
+  gelernte Beispiele vergessen (dann wird wieder alles gefragt).
 
 LAUFWERK GETRENNT?
 Wird eine USB-Festplatte während eines Vorgangs abgezogen, hält das
@@ -99,9 +104,9 @@ Sortieren bitte zuerst nur diese Testdaten oder Kopien verwenden.
 RÜCKMELDUNG
 Bitte notieren: Betriebssystem, durchsuchter Ordner/Laufwerk
 (intern/USB, NTFS/exFAT/FAT32), Anzahl Dateien, Dauer, Auffälligkeiten.
-KI: gewähltes Modell, Anzahl Dateien, Dauer, falsch eingeordnete Dateien
-(welches Thema wäre richtig gewesen?).
+KI: Anzahl Dateien, Dauer, wie viele Fragen kamen, falsch eingeordnete
+Dateien (welches Thema wäre richtig gewesen?).
 
 LIZENZEN DER KI-MODELLE
-Alle mitgelieferten Modelle stehen unter der Apache License 2.0 (siehe
-modelle\LIZENZEN.txt).
+Bildmodell: Apache License 2.0; Texterkennung: Apache License 2.0 oder
+MIT (siehe modelle\LIZENZEN.txt).

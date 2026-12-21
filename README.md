@@ -13,7 +13,8 @@ ohne dass Daten verloren gehen. Optional mit lokaler KI zur Themen-Sortierung.
 | M3 | Plan, Journal, Quarantäne, sicheres Verschieben | erledigt |
 | M4 | Sortieren nach Typ und Datum (inkl. EXIF), Quarantäne-Ort, Datenbank-Ort, Quarantäne-Journal | erledigt |
 | M5 | Restpunkte: eigene Ausschlüsse, bevorzugte Ordner, Restzeit, getrennte Laufwerke, Pfadlängen, Messung | erledigt |
-| M6 | KI-Themen: Screenshots, eigene Fotos, Rechnungen, Verträge (DE/EN); Modell wählbar | **zum Test** |
+| M6 | KI-Themen: Screenshots, eigene Fotos, Rechnungen, Verträge (DE/EN) | erledigt |
+| 0.7 | KI-Update: Bildmodell + Texterkennung statt Sprachmodell, Rückfrage mit Vorschaubildern, hell/dunkel | **zum Test** |
 | M7 | Auslieferung Windows + Linux, Anleitung | offen |
 
 ## Herunterladen
@@ -23,7 +24,7 @@ Repositorys). Hinweise zum Start: `LIESMICH.txt`.
 
 ## Projektdokumente
 
-- [docs/ANFORDERUNGEN.txt](docs/ANFORDERUNGEN.txt) – Anforderungen (Version 1.3, freigegeben)
+- [docs/ANFORDERUNGEN.txt](docs/ANFORDERUNGEN.txt) – Anforderungen (Version 1.4, freigegeben)
 - [docs/MESSUNGEN.txt](docs/MESSUNGEN.txt) – Leistungsmessungen
 - [docs/ARCHITEKTUR.txt](docs/ARCHITEKTUR.txt) – Architektur
 - [docs/KI_MODELLANALYSE.txt](docs/KI_MODELLANALYSE.txt) – Auswahl der KI-Modelle
@@ -35,7 +36,7 @@ Repositorys). Hinweise zum Start: `LIESMICH.txt`.
 crates/kern        Fachlogik ohne Oberfläche (Scannen, Hashen, Duplikate, Berichte)
 crates/plattform   Windows/Linux-Besonderheiten (Laufwerkserkennung, Pfade)
 crates/datenbank   SQLite-Datenbank (fest eingebaut)
-crates/ki          KI-Themen: Regeln, Bildmodell (SigLIP 2, Candle), Sprachmodell (Qwen3.5, llama.cpp)
+crates/ki          KI-Themen: Regeln, Bildmodell (SigLIP 2, Candle), Texterkennung (ocrs), Rückfrage
 crates/app         Programmstart und grafische Oberfläche (egui)
 werkzeuge/testdaten  Erzeugt Testordner mit Duplikaten, Umlauten usw.
 werkzeuge/messung    Leistungsmessung mit vielen Dateien

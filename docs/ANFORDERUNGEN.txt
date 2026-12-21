@@ -1,5 +1,5 @@
 PROJEKT: Dateisortierer mit Duplikaterkennung
-Stand: 20.12.2026 | Version der Anforderungen: 1.3 (FREIGEGEBEN)
+Stand: 20.12.2026 | Version der Anforderungen: 1.4 (FREIGEGEBEN)
 Änderungen ab jetzt nur mit Eintrag im Entscheidungsprotokoll und neuer
 Versionsnummer (1.1, 1.2 ...).
 Prioritäten: [M] = Muss (Version 1), [S] = Soll (später), [K] = Kann
@@ -138,10 +138,10 @@ F24 [M] Ablauf: (geändert 0.7; 0.9: S -> M)
                     Dateiname, Bildschirmmaße, Stichwörter im Text auf
                     Deutsch und Englisch) und kleines Bildmodell für alle
                     Bilder (Screenshot, Foto, Dokument-Foto).
-          Stufe 3 - Genaue Analyse mit lokalem Bild-Sprachmodell (LLM) nur
-                    für Bilder und Dokumente, die Stufe 2 nicht sicher
-                    zuordnen konnte (F27). Abschaltbar (F30).
-          (geändert 1.3)
+          Stufe 3 - Texterkennung (F35) für Fotos und Scans von
+                    Dokumenten; danach Rückfrage beim Nutzer für alles,
+                    was unklar bleibt (F34). (geändert 1.4: kein
+                    Sprachmodell mehr, siehe F30)
           Vorschau -> Bestätigung -> Ausführung (S1). Stufe 2 und 3 sind
           unterbrechbar und fortsetzbar (wie F4). Die Frage kann auch
           später über das Menü erneut gestartet werden.
@@ -163,7 +163,7 @@ F27 [M] Dokumente: Für die Einordnung wird zuerst der vorhandene Text
         (z. B. Zeichensalat oder eingescannte PDFs ohne Text), bleibt das
         Dokument liegen. Deutsch und Englisch werden erkannt. PDF-Text
         wird in einem Hilfsprozess mit Zeitlimit gelesen. (geändert 1.3)
-        Texterkennung (OCR) für gescannte Dokumente: [K].
+        Texterkennung (OCR) für gescannte Dokumente: siehe F35 (1.4).
 F28 [M] Themen-Sortierung: Das Thema wird als Ebene unter der Kategorie
         eingefügt, damit Zusammengehöriges zusammenliegt. Für Version 1
         sind es vier Themen (geändert 1.3, Wunsch Auftraggeber):
@@ -177,18 +177,25 @@ F28 [M] Themen-Sortierung: Das Thema wird als Ebene unter der Kategorie
         Andere Dateiarten (Videos, Musik, Archive) bleiben unberührt.
 F29 (verworfen 0.8) Urlaubserkennung über GPS/Datum. Grund: Bedienung
         soll einfach bleiben. Urlaubsfotos erkennt nur die KI (F28).
-F30 [M] Sprachmodell der genauen Analyse (Stufe 3) wählbar: (geändert 1.3)
-        Auswahlliste aller Sprachmodelle im Modellordner (N6) mit Hinweis
-        auf Tempo und Arbeitsspeicher, dazu "Nur schnelle Erkennung, ohne
-        Sprachmodell". Das Programm empfiehlt anhand des Arbeitsspeichers
-        ein Modell. Das kleine Bildmodell der Stufe 2 ist fest.
-        Mitgeliefert: Qwen3.5 0.8B ("schnell") und Qwen3.5 2B
-        ("gründlich"); weitere GGUF-Modelle können in den Ordner gelegt
-        werden. Modelle: siehe KI_Modellanalyse.
+F30 [-] Wahl eines Sprachmodells: ENTFÄLLT mit 1.4 (Wunsch Auftraggeber).
+        Bildmodell + Texterkennung + Rückfrage ersetzen das Sprachmodell
+        (schneller, kleiner Download, einfacher). Der Code bleibt
+        abgeschaltet erhalten (Cargo-Merkmal "sprachmodell").
 F31 [M] Fehlen Modelldateien oder sind sie beschädigt (Prüfung über
         Prüfsumme), meldet das Programm das verständlich und schaltet nur
         die betroffene KI-Funktion ab. Alles andere funktioniert weiter.
         (neu 0.9)
+F34 [M] Rückfrage mit Vorschaubildern (neu 1.4): Dateien, die die KI
+        nicht sicher einordnen kann, zeigt das Programm in Gruppen
+        ähnlicher Bilder (Bildmodell) als Vorschaubilder; Dokumente als
+        Liste. Der Nutzer wählt einzelne Bilder an oder ab und ordnet sie
+        einem Thema zu oder "Nichts davon". Die Antworten werden als
+        Beispiele gespeichert und auf ähnliche Bilder übertragen (jetzt
+        und bei späteren Läufen). Gruppen lassen sich überspringen; die
+        Rückfrage kann jederzeit beendet werden (Rest bleibt liegen).
+F35 [M] Texterkennung (OCR) für Fotos und Scans von Dokumenten sowie für
+        eingescannte PDFs ohne Text (Bild der ersten Seite), danach
+        Stichwortsuche DE/EN wie F27. Baustein ocrs (reines Rust). (neu 1.4)
 F32 [M] Speicherort der Datenbank wählbar: "auf diesem Computer"
         (Benutzerprofil, Standard) oder "im Programmordner" neben der
         Programmdatei (zum Mitnehmen, z. B. auf einem USB-Stick). Beim
@@ -289,6 +296,7 @@ N7  [S] Bedienung per Kommandozeile. (geändert 1.2: M -> S, Auftraggeber:
         unwichtig, die grafische Oberfläche genügt)
 N8  [M] Grafische Oberfläche. (geändert 0.2: K -> M)
 N9  [M] Bedienung und Meldungen auf Deutsch.
+N20 [S] Darstellung hell, dunkel oder wie das System, einstellbar. (neu 1.4)
 N10 [M] Die Oberfläche bleibt während langer Vorgänge bedienbar; jeder
         Vorgang kann jederzeit sicher abgebrochen werden. (neu 0.2)
 N11 [M] Der Arbeitsspeicherbedarf wächst nicht mit der Dateianzahl
@@ -462,6 +470,9 @@ Datum      | Entscheidung                                   | Begründung       
 20.12.2026 | KI erkennt deutsche und englische Inhalte      | Wunsch Auftraggeber                           | Auftraggeber
 20.12.2026 | Oberfläche bleibt deutsch                      | englische Oberfläche vorerst nicht nötig      | Auftraggeber
 20.12.2026 | Modelle über den GitHub-Bau laden und testen   | keine Freigabe von huggingface.co nötig       | Auftraggeber
+21.12.2026 | Kein Sprachmodell mehr; Bildmodell + OCR + Rückfrage | schneller, kleiner, Nutzer entscheidet  | Auftraggeber
+21.12.2026 | Rückfrage: Vorschaubilder einzeln an-/abwählbar | Wunsch Auftraggeber                          | Auftraggeber
+21.12.2026 | Darstellung hell/dunkel                        | Wunsch Auftraggeber                           | Auftraggeber
 
 === 8. ÄNDERUNGSVERLAUF ===
 0.1  17.12.2026  Erste Fassung (Claude)
@@ -478,3 +489,6 @@ Datum      | Entscheidung                                   | Begründung       
 1.2  20.12.2026  N7 -> S; Umsetzung S9 beschrieben
 1.3  20.12.2026  KI (M6): vier Themen (F28), unklar bleibt liegen (F25, F27),
                  Modellauswahl (F30), Stufen beschrieben (F24)
+1.4  21.12.2026  KI-Update 0.7: Sprachmodell entfällt (F30), Rückfrage mit
+                 Vorschaubildern (F34), Texterkennung (F35), Darstellung
+                 hell/dunkel (N20)

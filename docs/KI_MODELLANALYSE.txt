@@ -1,5 +1,5 @@
 KI-MODELLANALYSE für den Dateisortierer
-Stand: 20.12.2026 | Version 0.3 | Autor: Claude | Bezug: F23-F31, N6, N19, A3, A4
+Stand: 21.12.2026 | Version 0.4 | Autor: Claude | Bezug: F23-F31, N6, N19, A3, A4
 
 === 1. RAHMENBEDINGUNGEN ===
 - Kostenlos und frei weitergebbar: nur Modelle unter Apache 2.0 oder MIT.
@@ -115,3 +115,19 @@ LFM2.5-VL, MiniCPM-V: nur zulässig, wenn die Lizenzprüfung Apache 2.0 oder
 - Prüfauftrag A4 (eine Laufzeit für beide Stufen): nicht umgesetzt –
   SigLIP läuft über Candle, Qwen über llama.cpp. Beide sind fest
   eingebaut; es ist trotzdem nie mehr als ein Modell geladen.
+
+=== UPDATE 0.7: OHNE SPRACHMODELL === (neu 0.4)
+Entscheidung Auftraggeber 21.12.2026: Qwen wird nicht mehr genutzt.
+- Bildmodell SigLIP 2 wie bisher; zusätzlich liefert es Bildmerkmale
+  (768 Werte je Bild) für Ähnlichkeit.
+- Texterkennung: ocrs 0.14 (reines Rust, Laufzeit rten), zwei ONNX-Modelle
+  (zusammen etwa 12 MB). Nur für dokumentartige Bilder und PDFs ohne Text
+  (Bild der ersten Seite). Das Lese-Modell kennt keine Umlaute; die
+  Stichwortsuche vereinfacht Umlaute deshalb (ä = a).
+- Rückfrage: unklare Bilder werden nach Ähnlichkeit gruppiert (Leitbild,
+  Schwelle 0,80); Antworten des Nutzers werden als Beispiele gespeichert
+  und ab 0,85 Ähnlichkeit übertragen. Werte werden mit dem Testsatz
+  abgestimmt.
+- Vorteile: kein llama.cpp/C++ im Bau, keine AVX2-Grenze, Download 0,8 GB
+  statt bis 3,4 GB, deutlich schneller.
+- Der Qwen-Code bleibt hinter dem Cargo-Merkmal "sprachmodell" erhalten.

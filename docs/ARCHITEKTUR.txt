@@ -464,3 +464,13 @@ Crate "ki" (hängt von kern, plattform, datenbank ab):
               Plan (LaufArt "themen") -> Ausführen/Rückgängig wie Sortieren
 Datenbank Schema 4: Tabelle ki_ergebnisse (Schlüssel: Name, Größe,
 Änderungszeit – bleibt beim Verschieben gültig).
+
+=== NACHTRAG 0.7: KI-UPDATE ===
+- ki/ocr.rs: Texterkennung (ocrs). ki/text.rs: Hilfsprozess
+  "--ki-pdf-bild" liefert das Bild der ersten Seite eingescannter PDFs.
+- ki/analyse.rs: Regeln -> Bildmodell (mit Merkmalen) -> Texterkennung ->
+  gelernte Beispiele -> Rückfrage (gruppieren, zuordnen).
+- ki/sprache.rs nur mit Merkmal "sprachmodell" (abgeschaltet).
+- Datenbank Schema 5: Tabelle ki_beispiele (Bildmerkmal, Thema).
+- Oberfläche: Zustand KiRueckfrage mit Vorschaubildern (eigener
+  Hintergrund-Thread lädt sie); Darstellung hell/dunkel (N20).
