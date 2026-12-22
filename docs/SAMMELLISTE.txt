@@ -17,7 +17,24 @@ Offen
      "Details".
   7. Themenwahl: Foto- und Dokument-Themen in getrennten Blöcken.
   8. Inhaltsbreite auf etwa 900 Pixel begrenzen.
-  Vorgehen: zuerst 1-3; vor dem Programmieren auf Wunsch Entwurfsbild.
+  Vorgehen: zuerst 1-3.
+  Entwurfsbild vom Auftraggeber am 22.12.2026 angenommen, so umsetzen:
+  - Kopfzeile: Name + Version links; rechts Startseite, Verlauf,
+    Quarantäne, Einstellungen; aktive Ansicht hellblau hinterlegt.
+  - Startseite: "1. Ordner auswählen" mit gestrichelter Ablagefläche und
+    Knopf "Ordner hinzufügen", darunter Ordnerliste mit "Entfernen".
+    "2. Was möchtest du tun?": Karten "Duplikate finden" (Hauptknopf,
+    blau), "Nach Datum sortieren", "Themen mit KI". Darunter Weitere
+    Werkzeuge und "Verschoben wird erst nach deiner Bestätigung."
+  - Duplikat-Ergebnis: oben Kasten mit freiwerdendem Platz (groß, grün) und
+    Hauptknopf "In Quarantäne verschieben"; Filterzeile; je Gruppe ein
+    Kasten mit Vorschaubildern, "Bleibt" (grün) / "Quarantäne" (orange);
+    "Details" eingeklappt am Ende.
+  - Themenwahl: zwei Kästen "Fotos" und "Dokumente"; "Eigenes Thema
+    hinzufügen"; Hauptknopf rechts unten.
+  - Im Entwurf nicht gezeigt, beim Umsetzen erhalten: Optionen auf der
+    Startseite (leere Dateien, Tiefenprüfung), Pfadeingabe, Reiter
+    Hardlinks/Probleme.
 - [später] Suche bei mehreren Millionen Dateien: Vergleichs-Kandidaten
   seitenweise aus der Datenbank lesen (Arbeitsspeicher, siehe MESSUNGEN).
 - [später] Sortier-Vorschau bei mehreren Millionen Dateien ordnerweise.
