@@ -35,6 +35,22 @@ Offen
   - Im Entwurf nicht gezeigt, beim Umsetzen erhalten: Optionen auf der
     Startseite (leere Dateien, Tiefenprüfung), Pfadeingabe, Reiter
     Hardlinks/Probleme.
+- [KI-Vorschläge] (Auftraggeber, 22.12.2026) Ziel: Die KI macht dem
+  Anwender das Sortieren einfacher, ab dem ersten Einsatz, ohne Training.
+  Alles sind Vorschläge; verschoben wird erst nach Bestätigung.
+  1. HEIC (iPhone-Fotos) unterstützen: KI, Vorschaubilder, ähnliche Fotos.
+     Vorher prüfen: Lizenz/Patente, eine einzige ausführbare Datei.
+  2. Themen aus Fotos vorschlagen ("340 Fotos zeigen einen Hund").
+  3. Themen aus Dokumenten vorschlagen ("12 Dokumente zum Auto").
+  4. "Kann wahrscheinlich weg": verwackelte Bilder, Aufnahmen aus der
+     Hosentasche, alte Screenshots, weitergeleitete Grußbilder. Nur in die
+     Quarantäne, nur nach Bestätigung.
+  5. In Fotos nach Inhalt suchen ("Hund am Strand").
+  6. Wichtiges herausfischen (z. B. abfotografierter Kassenbon: "für
+     Garantie aufheben?").
+  Voraussetzung für 3 und 6 (ggf. 2): Sprachmodell wieder einbauen, mit
+  Modellwahl und Selbsttest (Wunsch Auftraggeber; Code von 0.6 ist
+  veraltet und muss neu geschrieben werden).
 - [später] Suche bei mehreren Millionen Dateien: Vergleichs-Kandidaten
   seitenweise aus der Datenbank lesen (Arbeitsspeicher, siehe MESSUNGEN).
 - [später] Sortier-Vorschau bei mehreren Millionen Dateien ordnerweise.
