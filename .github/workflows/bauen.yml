@@ -65,6 +65,9 @@ jobs:
         run: |
           echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
           echo "LLAMA_STATIC_CRT=1" >> "$GITHUB_ENV"
+          # KI-Bibliothek (CMake) ebenfalls mit fest eingebundener C-Laufzeit
+          echo "CMAKE_POLICY_DEFAULT_CMP0091=NEW" >> "$GITHUB_ENV"
+          echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >> "$GITHUB_ENV"
 
       # Ortsnamen für "Reisen und Ereignisse" (GeoNames, CC BY 4.0) –
       # werden in das Programm eingebaut, kein zusätzlicher Download nötig
