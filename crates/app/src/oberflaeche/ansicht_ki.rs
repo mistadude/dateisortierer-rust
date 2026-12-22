@@ -31,7 +31,7 @@ impl App {
                     ki::modelle::ordner().map(|p| format!(" ({})", p.display())).unwrap_or_default()
                 ))
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
             );
         }
     }
@@ -74,7 +74,7 @@ impl App {
                     format::zahl(*uebertragen as u64)
                 ))
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
             );
         }
         ui.label(
@@ -84,7 +84,7 @@ impl App {
                 "Bilder anklicken, um sie ab- oder wieder anzuwählen. Abgewählte bleiben offen und kommen später noch einmal."
             })
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
         );
         let gewaehlt = auswahl.iter().filter(|a| **a).count();
         ui.horizontal_wrapped(|ui| {
@@ -139,7 +139,7 @@ impl App {
                             &mut auswahl[k],
                             d.pfad.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
                         );
-                        ui.label(RichText::new(&d.befund.grund).small().color(Color32::GRAY))
+                        ui.label(RichText::new(&d.befund.grund).small().color(hinweis()))
                             .on_hover_text(d.pfad.display().to_string());
                     });
                 }
@@ -179,7 +179,7 @@ impl App {
                                 egui::Align2::CENTER_CENTER,
                                 "lädt …",
                                 egui::FontId::proportional(12.0),
-                                Color32::GRAY,
+                                hinweis(),
                             );
                         }
                     }
@@ -219,8 +219,10 @@ impl App {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let kat = &mut self.einst.ki_themen;
-            egui::Grid::new("themen").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                for (k, def) in ki::thema::eingebaute().into_iter().enumerate() {
+            for (art, titel) in [(ki::thema::Art::Foto, "Fotos"), (ki::thema::Art::Dokument, "Dokumente")] {
+            ui.label(RichText::new(titel).strong());
+            egui::Grid::new(("themen", titel)).num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+                for (k, def) in ki::thema::eingebaute().into_iter().filter(|d| d.art == art).enumerate() {
                     let mut an = kat.hat(&def.kennung);
                     let wohin = def.ordner(std::path::Path::new("")).display().to_string();
                     if ui
@@ -240,6 +242,8 @@ impl App {
                     }
                 }
             });
+            ui.add_space(8.0);
+            }
             let eigene: Vec<ki::ThemaDef> = kat.themen.iter().filter(|d| !d.eingebaut).cloned().collect();
             if !eigene.is_empty() {
                 ui.add_space(4.0);
@@ -253,7 +257,7 @@ impl App {
                         let art = if d.art == ki::thema::Art::Foto { "Foto" } else { "Dokument" };
                         ui.label(format!("{} ({art})", d.name));
                         if !d.erklaerung.is_empty() {
-                            ui.label(RichText::new(&d.erklaerung).small().color(Color32::GRAY));
+                            ui.label(RichText::new(&d.erklaerung).small().color(hinweis()));
                         }
                     });
                 }
@@ -289,7 +293,7 @@ impl App {
                 ui.label(
                     RichText::new("Tipp: Fotos-Themen erkennt die KI am Bildinhalt. Ordne in der Rückfrage ein paar Beispiele zu – dann erkennt sie das Thema deutlich besser.")
                         .small()
-                        .color(Color32::GRAY),
+                        .color(hinweis()),
                 );
                 let name_ok = !e.name.trim().is_empty() && !kat.themen.iter().any(|d| d.name.eq_ignore_ascii_case(e.name.trim()));
                 if ui.add_enabled(name_ok, egui::Button::new("Thema hinzufügen")).clicked() {
@@ -314,8 +318,8 @@ impl App {
     /// Reisen und Ereignisse bestätigen (nach der Rückfrage).
     pub(super) fn ansicht_ereignisse(&mut self, ui: &mut egui::Ui) -> Aktion {
         let mut aktion = Aktion::Nichts;
-        let App { zustand, vorschau, .. } = self;
-        let Zustand::KiEreignisse { erg, nr, name } = zustand else { return aktion };
+        let App { zustand, vorschau, grossbild, .. } = self;
+        let Zustand::KiEreignisse { erg, nr, name, auswahl, gross } = zustand else { return aktion };
         let gesamt = erg.ereignisse.len();
         let v = &erg.ereignisse[*nr];
         let e = &v.ereignis;
@@ -324,7 +328,7 @@ impl App {
                 ki::ereignisse::EreignisArt::Reise => "Reise erkannt",
                 ki::ereignisse::EreignisArt::Ereignis => "Ereignis erkannt",
             });
-            ui.label(RichText::new(format!("Vorschlag {} von {gesamt}", *nr + 1)).color(Color32::GRAY));
+            ui.label(RichText::new(format!("Vorschlag {} von {gesamt}", *nr + 1)).color(hinweis()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Fertig – zur Vorschau").on_hover_text("Übrige Vorschläge nicht zusammenfassen.").clicked()
                 {
@@ -332,23 +336,24 @@ impl App {
                 }
             });
         });
-        ui.label(format!("{} – {} Fotos", e.zeitraum(), e.dateien.len()));
+        let n = auswahl.iter().filter(|a| **a).count();
+        ui.label(format!("{} – {n} von {} Fotos ausgewählt", e.zeitraum(), e.dateien.len()));
         ui.horizontal(|ui| {
             ui.label("Ordnername:");
             ui.add(egui::TextEdit::singleline(name).desired_width(360.0));
-            ui.label(
-                RichText::new(format!(
-                    "-> Fotos\\{}\\{}\\{}",
-                    ki::analyse::EREIGNIS_ORDNER,
-                    e.von.format("%Y"),
-                    e.ordnername(name)
-                ))
-                .small()
-                .color(Color32::GRAY),
-            );
         });
+        ui.label(
+            RichText::new(format!(
+                "-> Fotos\\{}\\{}\\{}",
+                ki::analyse::EREIGNIS_ORDNER,
+                e.von.format("%Y"),
+                e.ordnername(name)
+            ))
+            .small()
+            .color(hinweis()),
+        );
         ui.horizontal(|ui| {
-            if ui.button(RichText::new("Als eigenen Ordner anlegen").strong()).clicked() {
+            if hauptknopf(ui, n > 0, "Als eigenen Ordner anlegen").clicked() {
                 aktion = Aktion::KiEreignis(true);
             }
             if ui.button("Nicht zusammenfassen").clicked() {
@@ -356,27 +361,12 @@ impl App {
             }
         });
         ui.separator();
-        // Vorschau: bis zu 24 Fotos, gleichmäßig verteilt
-        let schritt = (e.dateien.len() / 24).max(1);
-        let pfade: Vec<PathBuf> =
-            e.dateien.iter().step_by(schritt).take(24).map(|&i| erg.dateien[i].pfad.clone()).collect();
+        // alle Fotos, zum Blättern, groß Ansehen und Abwählen
+        let pfade: Vec<PathBuf> = e.dateien.iter().map(|&i| erg.dateien[i].pfad.clone()).collect();
+        let texte: Vec<String> = e.dateien.iter().map(|&i| erg.dateien[i].befund.grund.clone()).collect();
         let ctx = ui.ctx().clone();
-        vorschau.abholen(&ctx);
-        vorschau.anfordern(&ctx, &pfade);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for p in &pfade {
-                    match vorschau.textur(p) {
-                        Some(t) => {
-                            ui.add(egui::Image::new(t).max_size(egui::vec2(150.0, 150.0)));
-                        }
-                        None => {
-                            ui.add_sized([150.0, 150.0], egui::Label::new("lädt …"));
-                        }
-                    }
-                }
-            });
-        });
+        ansicht_vorschlaege::foto_raster(ui, vorschau, &pfade, &texte, auswahl, gross);
+        ansicht_vorschlaege::gross_ansehen(&ctx, grossbild, &pfade, &texte, auswahl, gross);
         aktion
     }
 
@@ -384,14 +374,9 @@ impl App {
         let mut aktion = Aktion::Nichts;
         ui.horizontal(|ui| {
             ui.heading("Themen mit KI sortieren");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Startseite").clicked() {
-                    aktion = Aktion::Startseite;
-                }
-            });
         });
         ui.label("Die lokale KI ordnet Fotos und Dokumente nach Themen – auf Deutsch und Englisch, ganz ohne Internet. Eigene Fotos bleiben in Fotos\\JJJJ\\MM; herausgefiltert wird, was dazwischen stört.");
-        ui.label(RichText::new("Was die KI nicht sicher erkennt, zeigt sie dir danach in Gruppen ähnlicher Bilder – du sagst, um was es sich handelt, und die KI merkt es sich. HEIC- und RAW-Fotos werden übersprungen. Verschoben wird erst nach der Vorschau und deiner Bestätigung.").small().color(Color32::GRAY));
+        ui.label(RichText::new("Was die KI nicht sicher erkennt, zeigt sie dir danach in Gruppen ähnlicher Bilder – du sagst, um was es sich handelt, und die KI merkt es sich. RAW-Fotos werden übersprungen. Verschoben wird erst nach der Vorschau und deiner Bestätigung.").small().color(hinweis()));
         ui.add_space(8.0);
         if self.ansicht_themenwahl(ui) {
             self.einstellungen_speichern();
@@ -426,16 +411,13 @@ impl App {
         ui.label(
             RichText::new("Die Themenordner entstehen in diesen Ordnern, z. B. …\\Sortiert\\Fotos\\Screenshots.")
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
         );
         ui.add_space(8.0);
         ui.label(RichText::new("KI-Modelle").strong());
         self.ki_status(ui);
         ui.add_space(12.0);
-        let knopf = egui::Button::new(RichText::new("Analysieren und Vorschau erstellen").size(16.0))
-            .min_size(egui::vec2(260.0, 34.0));
-        if ui
-            .add_enabled(!self.ki_ordner.is_empty() && self.datenbank.is_some(), knopf)
+        if hauptknopf(ui, !self.ki_ordner.is_empty() && self.datenbank.is_some(), "Analysieren und Vorschau erstellen")
             .on_hover_text("Kann je nach Anzahl der Dateien und Modell länger dauern. Ergebnisse werden gespeichert.")
             .clicked()
         {
@@ -451,6 +433,11 @@ pub(super) type VorschauErgebnis = (PathBuf, Option<(u32, u32, Vec<u8>)>);
 /// Vorschaubilder für die Rückfrage, im Hintergrund geladen [F34].
 #[derive(Default)]
 pub(super) struct Vorschaubilder {
+    /// Kantenlänge und Höchstzahl im Speicher (0: Standard)
+    groesse: u32,
+    max: usize,
+    /// nicht lesbare Bilder
+    fehlt: HashSet<PathBuf>,
     texturen: HashMap<PathBuf, egui::TextureHandle>,
     angefragt: HashSet<PathBuf>,
     auftrag: Option<Sender<PathBuf>>,
@@ -462,14 +449,23 @@ impl Vorschaubilder {
     /// So viele Vorschaubilder bleiben höchstens im Speicher.
     const MAX: usize = 400;
 
+    pub(super) fn mit_groesse(groesse: u32, max: usize) -> Self {
+        Vorschaubilder { groesse, max, ..Default::default() }
+    }
+
+    pub(super) fn nicht_lesbar(&self, p: &PathBuf) -> bool {
+        self.fehlt.contains(p)
+    }
+
     pub(super) fn anfordern(&mut self, ctx: &egui::Context, pfade: &[PathBuf]) {
         if self.auftrag.is_none() {
             let (tx, rx) = mpsc::channel::<PathBuf>();
             let (tx2, rx2) = mpsc::channel();
             let ctx = ctx.clone();
+            let groesse = if self.groesse == 0 { Self::GROESSE } else { self.groesse };
             thread::spawn(move || {
                 while let Ok(p) = rx.recv() {
-                    let b = ki::bild::vorschaubild(&p, Self::GROESSE);
+                    let b = ki::bild::vorschaubild(&p, groesse);
                     if tx2.send((p, b)).is_err() {
                         break;
                     }
@@ -479,7 +475,8 @@ impl Vorschaubilder {
             self.auftrag = Some(tx);
             self.ergebnisse = Some(rx2);
         }
-        if self.texturen.len() > Self::MAX {
+        let max = if self.max == 0 { Self::MAX } else { self.max };
+        if self.texturen.len() > max {
             // nur die aktuell gezeigten behalten
             let jetzt: HashSet<&PathBuf> = pfade.iter().collect();
             self.texturen.retain(|p, _| jetzt.contains(p));
@@ -497,6 +494,9 @@ impl Vorschaubilder {
     pub(super) fn abholen(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.ergebnisse else { return };
         while let Ok((p, b)) = rx.try_recv() {
+            if b.is_none() {
+                self.fehlt.insert(p.clone());
+            }
             if let Some((w, h, rgba)) = b {
                 let bild = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                 let t = ctx.load_texture(p.to_string_lossy(), bild, egui::TextureOptions::LINEAR);

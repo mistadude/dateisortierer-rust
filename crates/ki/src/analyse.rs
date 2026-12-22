@@ -1,6 +1,6 @@
 //! Ablauf der KI-Analyse und Plan der Themen-Sortierung [F24-F28, F34, F35].
 //!
-//! 1. Dateien sammeln (Fotos und Dokumente; HEIC/RAW übersprungen, E2).
+//! 1. Dateien sammeln (Fotos und Dokumente; RAW übersprungen, E2).
 //! 2. Gespeicherte Ergebnisse und Entscheidungen wiederverwenden [F26].
 //! 3. Regeln: Kamera-Daten, Namen (Screenshot, Messenger), Stichwörter
 //!    DE/EN im Dokumenttext je gewähltem Dokument-Thema.
@@ -99,7 +99,7 @@ pub struct EreignisVorschlag {
 pub struct KiErgebnis {
     pub dateien: Vec<DateiBefund>,
     pub hinweise: Vec<Fehler>,
-    /// HEIC/RAW (E2)
+    /// RAW/AVIF (E2)
     pub uebersprungen: u64,
     /// Aus der Datenbank übernommen [F26]
     pub wiederverwendet: u64,
@@ -121,7 +121,7 @@ struct Kandidat {
     mtime_ns: i64,
 }
 
-fn name_bytes(p: &Path) -> Vec<u8> {
+pub(crate) fn name_bytes(p: &Path) -> Vec<u8> {
     p.file_name().map(|n| n.to_string_lossy().as_bytes().to_vec()).unwrap_or_default()
 }
 
@@ -195,7 +195,7 @@ fn sammeln(
     Ok(liste)
 }
 
-fn melden(melde: &mut dyn FnMut(Fortschritt), phase: Phase, erledigt: usize, gesamt: usize, pfad: Option<&Path>) {
+pub(crate) fn melden(melde: &mut dyn FnMut(Fortschritt), phase: Phase, erledigt: usize, gesamt: usize, pfad: Option<&Path>) {
     melde(Fortschritt {
         phase,
         dateien_erledigt: erledigt as u64,
@@ -216,13 +216,13 @@ enum Offen {
 
 /// Bilder parallel vorbereiten (öffnen, verkleinern) – das ist der
 /// langsamste Schritt der Bildanalyse.
-fn vorbereiten_parallel(pfade: &[&Path]) -> Vec<Result<Vec<f32>, String>> {
+pub(crate) fn vorbereiten_parallel(pfade: &[&Path]) -> Vec<Result<(Vec<f32>, bild::Bildwerte), String>> {
     let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
     let teile: Vec<&[&Path]> = pfade.chunks(pfade.len().div_ceil(n).max(1)).collect();
     std::thread::scope(|s| {
         let griffe: Vec<_> = teile
             .iter()
-            .map(|t| s.spawn(move || t.iter().map(|p| Bildmodell::vorbereiten(p)).collect::<Vec<_>>()))
+            .map(|t| s.spawn(move || t.iter().map(|p| bild::vorbereiten(p)).collect::<Vec<_>>()))
             .collect();
         griffe.into_iter().flat_map(|g| g.join().unwrap_or_default()).collect()
     })
@@ -355,12 +355,14 @@ pub fn analysieren(
         melden(melde, Phase::KiBild, nr * paket, bilder.len(), Some(&kandidaten[offen[teil[0]].0].pfad));
         let mut daten = Vec::new();
         let mut zu: Vec<usize> = Vec::new();
+        let mut kennwerte: Vec<bild::Bildwerte> = Vec::new();
         if modell2.is_some() {
             let pfade: Vec<&Path> = teil.iter().map(|&j| kandidaten[offen[j].0].pfad.as_path()).collect();
             for (&j, r) in teil.iter().zip(vorbereiten_parallel(&pfade)) {
                 let i = offen[j].0;
                 match r {
-                    Ok(d) => {
+                    Ok((d, w)) => {
+                        kennwerte.push(w);
                         daten.push(d);
                         zu.push(j);
                     }
@@ -384,8 +386,12 @@ pub fn analysieren(
             },
             None => vec![None; zu.len()],
         };
-        for (j, w) in zu.into_iter().zip(werte) {
+        for (nr, (j, w)) in zu.into_iter().zip(werte).enumerate() {
             let i = offen[j].0;
+            if let (Some((_, merkmal)), Some(kw)) = (&w, kennwerte.get(nr)) {
+                let k = &kandidaten[i];
+                db.ki_merkmal_speichern(&name_bytes(&k.pfad), k.groesse, k.mtime_ns, merkmal, *kw)?;
+            }
             let Offen::Bild(m) = &offen[j].1 else { continue };
             let urteil = match w {
                 Some((a, merkmal)) => {
@@ -521,6 +527,11 @@ pub fn analysieren(
             .into_iter()
             .map(|e| EreignisVorschlag { ereignis: e, angenommen: None })
             .collect();
+        if let Some(m) = &bildmodell {
+            if let Err(e) = crate::vorschlaege::anlaesse_benennen(&mut erg, m, &db) {
+                erg.warnungen.push(format!("Ereignisse konnten nicht nach Inhalt benannt werden: {e}"));
+            }
+        }
     }
     Ok(erg)
 }
@@ -829,7 +840,7 @@ pub fn planen(erg: &KiErgebnis, aufnahmedatum: bool) -> Plan {
     }
     if erg.uebersprungen > 0 {
         warnungen.push(format!(
-            "{} HEIC- und RAW-Fotos wurden von der KI übersprungen und bleiben liegen.",
+            "{} RAW-Fotos wurden von der KI übersprungen und bleiben liegen.",
             erg.uebersprungen
         ));
     }

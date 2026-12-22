@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "datenbank",
@@ -1044,7 +1044,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "datenbank"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -2088,6 +2088,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "heifer"
+version = "1.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fd596f749713357287ec2ede6f2888d415afc2f5e5c8cbbf5b23517b273014d"
+dependencies = [
+ "heifer-hevc-dec",
+ "heifer-isobmff",
+]
+
+[[package]]
+name = "heifer-hevc-dec"
+version = "1.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0c87e635644afe6377db42f058c229c99725aa128a3aa123cc623ce8c4bf4b7"
+
+[[package]]
+name = "heifer-isobmff"
+version = "1.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1375363a85dc34bb6da467d07d532f05f5396ed4d56ee0ff1871966ddbe99e91"
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2300,11 +2322,12 @@ dependencies = [
 
 [[package]]
 name = "kern"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "chrono",
  "datenbank",
+ "heifer",
  "image",
  "kamadak-exif",
  "lofty",
@@ -2325,7 +2348,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "ki"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "candle-core",
@@ -2588,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "messung"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "kern",
@@ -3369,7 +3392,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plattform"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dunce",
  "rustix 1.1.6",
@@ -4303,7 +4326,7 @@ dependencies = [
 
 [[package]]
 name = "testdaten"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "thiserror"

@@ -8,14 +8,9 @@ impl App {
         let mut geaendert = false;
         ui.horizontal(|ui| {
             ui.heading("Dateien sortieren");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Startseite").clicked() {
-                    aktion = Aktion::Startseite;
-                }
-            });
         });
         ui.label("Dateien werden nach Typ und Datum einsortiert: <Ziel>\\Fotos\\2024\\03\\, <Ziel>\\Dokumente\\2023\\11\\ usw.");
-        ui.label(RichText::new("Tipp: Vorher Duplikate suchen und in die Quarantäne verschieben – dann wird nichts doppelt einsortiert.").small().color(Color32::GRAY));
+        ui.label(RichText::new("Tipp: Vorher Duplikate suchen und in die Quarantäne verschieben – dann wird nichts doppelt einsortiert.").small().color(hinweis()));
         ui.add_space(8.0);
         ui.label(RichText::new("Zu sortierende Ordner").strong());
         egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -94,9 +89,7 @@ impl App {
             self.einstellungen_speichern();
         }
         ui.add_space(12.0);
-        let knopf = egui::Button::new(RichText::new("Vorschau erstellen").size(16.0)).min_size(egui::vec2(200.0, 34.0));
-        if ui
-            .add_enabled(!self.quellen.is_empty(), knopf)
+        if hauptknopf(ui, !self.quellen.is_empty(), "Vorschau erstellen")
             .on_hover_text("Zeigt zuerst genau, was wohin kommt. Verschoben wird erst nach Bestätigung.")
             .clicked()
         {

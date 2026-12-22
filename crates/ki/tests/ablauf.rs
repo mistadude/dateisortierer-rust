@@ -94,7 +94,7 @@ fn ohne_modelle_nur_regeln() {
     png(&b.join("Fotos/2024/03/bild.png"), 1366, 768);
     schreibe(&b.join("Fotos/2021/08/IMG_0001.jpg"), &kamera_jpeg("Canon"));
     png(&b.join("Fotos/2024/03/IMG-20240301-WA0001.png"), 800, 600);
-    schreibe(&b.join("Fotos/2024/03/IMG_9999.heic"), b"heic");
+    schreibe(&b.join("Fotos/2024/03/IMG_9999.cr2"), b"raw");
     schreibe(
         &b.join("Dokumente/2024/scan_0001.txt"),
         "Musterfirma GmbH\nRechnung\nRechnungsnummer: 2024-001\nRechnungsdatum: 03.02.2024\nNettobetrag 100,00 EUR\n\

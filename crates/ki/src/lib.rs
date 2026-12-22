@@ -12,11 +12,9 @@ pub mod modelle;
 pub mod ocr;
 pub mod orte;
 pub mod regeln;
-/// Sprachmodell (Qwen über llama.cpp) – seit 0.7 abgeschaltet, nur mit
-/// dem Merkmal "sprachmodell" übersetzt.
-#[cfg(feature = "sprachmodell")]
 pub mod sprache;
 pub mod text;
+pub mod vorschlaege;
 pub mod thema;
 
 pub use analyse::{

@@ -15,7 +15,7 @@ use crate::thema::{Befund, Katalog, Thema, SCREENSHOTS};
 pub enum Art {
     /// JPEG, PNG, WebP, BMP, GIF, TIFF
     Bild,
-    /// HEIC und RAW werden übersprungen (Entscheidung E2)
+    /// AVIF und RAW werden übersprungen (Entscheidung E2; HEIC seit 0.9 gelesen)
     BildUebersprungen,
     /// PDF, DOCX, ODT, TXT, MD
     Dokument,
@@ -26,8 +26,8 @@ pub enum Art {
 pub fn art(pfad: &Path) -> Art {
     let ext = pfad.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
-        "jpg" | "jpeg" | "jpe" | "png" | "webp" | "bmp" | "gif" | "tif" | "tiff" => Art::Bild,
-        "heic" | "heif" | "avif" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" | "orf" | "rw2" | "raf" | "srw"
+        "jpg" | "jpeg" | "jpe" | "png" | "webp" | "bmp" | "gif" | "tif" | "tiff" | "heic" | "heif" => Art::Bild,
+        "avif" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" | "orf" | "rw2" | "raf" | "srw"
         | "pef" => Art::BildUebersprungen,
         "pdf" | "docx" | "odt" | "txt" | "md" => Art::Dokument,
         _ => Art::Sonstiges,
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn arten() {
         assert_eq!(art(Path::new("a.JPG")), Art::Bild);
-        assert_eq!(art(Path::new("a.heic")), Art::BildUebersprungen);
+        assert_eq!(art(Path::new("a.heic")), Art::Bild);
         assert_eq!(art(Path::new("a.pdf")), Art::Dokument);
         assert_eq!(art(Path::new("a.mp4")), Art::Sonstiges);
     }

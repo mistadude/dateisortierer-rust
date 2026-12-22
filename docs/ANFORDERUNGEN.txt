@@ -561,3 +561,12 @@ Datum      | Entscheidung                                   | Begründung       
                  Standort-Prüfung (F41), Protokoll, Datenbank-Sicherung,
                  Ruhezustand, Schriftgröße, Vorschau-Suche, Quarantäne-
                  Erinnerung, Oberflächen-Tests (N21-N27)
+
+NACHTRAG 0.9 (22.12.2026, Auftraggeber)
+---------------------------------------
+F30 gilt wieder: Sprachmodell freiwillig wählbar, Standard "keines",
+Übernahme nur nach bestandenem Selbsttest.
+Neu: KI-Vorschläge (Themen aus Fotos/Dokumenten, "kann weg", Wichtiges,
+Inhaltssuche, Anlassnamen), jeweils mit vollständiger Foto-Übersicht vor
+dem Übernehmen. HEIC wird von der KI gelesen. Oberfläche nach dem
+angenommenen Entwurf.

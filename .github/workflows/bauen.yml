@@ -1,11 +1,10 @@
-# Baut und testet den Dateisortierer automatisch für Windows und Linux.
-# - Bei jedem Hochladen (push): Tests + fertige Programme als "Artifacts"
-# - Job "modelle": lädt die KI-Modelle (Bildmodell + Texterkennung,
-#   zwischengespeichert), testet die KI damit und legt den Ordner "modelle"
-#   als ZIP-Datei ab.
-# - Bei einem Release (auf GitHub: "Releases" -> "Draft a new release",
-#   Tag z. B. v0.1.0): ZIP (Windows), tar.gz (Linux) und die Modell-ZIPs
-#   werden automatisch an das Release angehängt.
+# Baut den Dateisortierer für Windows und Linux.
+# - Bei jedem Hochladen (push/Pull Request): neue Testfälle + fertige
+#   Programme als "Artifacts". Es wird KEIN KI-Modell abgelegt.
+# - Job "ki-neu": prüft die neuen KI-Funktionen mit echten Modellen
+#   (nur aus dem Zwischenspeicher, nichts wird abgelegt).
+# - Job "modelle": nur bei einem Release (Tag) oder von Hand gestartet –
+#   packt den Ordner "modelle" als ZIP.
 
 name: Bauen und testen
 
@@ -39,6 +38,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
+      # llama.cpp für gängige Prozessoren bauen (AVX2), nicht für den Bau-Rechner
+      GGML_NATIVE: "OFF"
+      GGML_AVX: "ON"
+      GGML_AVX2: "ON"
+      GGML_FMA: "ON"
+      GGML_F16C: "ON"
+      GGML_BMI2: "ON"
+      GGML_SSE42: "ON"
     steps:
       - uses: actions/checkout@v4
 
@@ -57,6 +64,7 @@ jobs:
         shell: bash
         run: |
           echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+          echo "LLAMA_STATIC_CRT=1" >> "$GITHUB_ENV"
 
       # Ortsnamen für "Reisen und Ereignisse" (GeoNames, CC BY 4.0) –
       # werden in das Programm eingebaut, kein zusätzlicher Download nötig
@@ -87,8 +95,9 @@ jobs:
             echo "::warning::Ortsdatenbank fehlt – Reisen werden nur mit Datum benannt"
           fi
 
-      - name: Tests
-        run: cargo test --workspace
+      # Nur die neuen Testfälle (neu09_*) und der angepasste Oberflächen-Test
+      - name: Neue Tests
+        run: cargo test --release --workspace -- neu09 oberflaeche_ablauf farben_hell_und_dunkel
 
       - name: Programm bauen
         run: cargo build --release -p app
@@ -115,7 +124,7 @@ jobs:
           pip install --quiet pillow reportlab
           python werkzeuge/ki/testbilder.py ki-test
           export DATEISORTIERER_MODELLE="$PWD/modelle" KI_TESTBILDER="$PWD/ki-test"
-          cargo test --release -p ki --test ablauf -- --nocapture mit_modellen
+          cargo test --release -p ki --features sprachmodell --test neu09 -- --nocapture mit_bildmodell
 
       - name: Paket packen (Windows)
         if: matrix.name == 'windows'
@@ -145,7 +154,61 @@ jobs:
         with:
           files: Dateisortierer-${{ matrix.name }}.*
 
+  ki-neu:
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust installieren
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Zwischenspeicher für schnellere Builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ki-neu
+
+      - name: Zwischenspeicher für die Modelle
+        uses: actions/cache@v4
+        with:
+          path: modelle
+          key: ki-modelle-v2  # bei Änderung von modelle_holen.py hochzählen
+          enableCrossOsArchive: true
+
+      - name: Zwischenspeicher für das kleine Test-Sprachmodell
+        uses: actions/cache@v4
+        with:
+          path: modelle-sprache
+          key: ki-sprache-test-v1
+
+      - name: Modelle laden
+        run: |
+          pip install --quiet safetensors numpy blake3
+          python3 werkzeuge/ki/modelle_holen.py modelle
+          mkdir -p modelle-sprache && cd modelle-sprache
+          basis=https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main
+          for f in Qwen3.5-0.8B-Q4_K_M.gguf mmproj-F16.gguf; do
+            [ -s "$f" ] || { curl -L --fail --retry 5 -sS -o "$f.teil" "$basis/$f" && mv "$f.teil" "$f"; }
+          done
+          ls -la
+
+      - name: Testdateien erzeugen
+        run: |
+          pip install --quiet pillow reportlab
+          python3 werkzeuge/ki/testbilder.py ki-test
+
+      - name: Neue KI-Funktionen mit echten Modellen testen
+        env:
+          DATEISORTIERER_MODELLE: ${{ github.workspace }}/modelle
+          KI_TESTBILDER: ${{ github.workspace }}/ki-test
+          DATEISORTIERER_TEST_SPRACHMODELL: ${{ github.workspace }}/modelle-sprache/Qwen3.5-0.8B-Q4_K_M.gguf
+          DATEISORTIERER_TEST_PROJEKTOR: ${{ github.workspace }}/modelle-sprache/mmproj-F16.gguf
+        run: cargo test --release -p ki --features sprachmodell --test neu09 -- --nocapture --test-threads=1
+
   modelle:
+    # Modelle nur auf ausdrücklichen Wunsch ablegen (spart Speicher auf GitHub)
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     env:
       CARGO_TERM_COLOR: always

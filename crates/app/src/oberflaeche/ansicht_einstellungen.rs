@@ -12,16 +12,11 @@ impl App {
         let mut aktion = Aktion::Nichts;
         ui.horizontal(|ui| {
             ui.heading("Einstellungen");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Startseite").clicked() {
-                    aktion = Aktion::Startseite;
-                }
-            });
         });
         ui.separator();
 
         ui.label(RichText::new("Speicherort der Datenbank").strong());
-        ui.label(RichText::new("Die Datenbank ist das Gedächtnis des Programms: Suchergebnisse, erkannte Laufwerke und das Protokoll aller Verschiebungen. Sie enthält keine Dateiinhalte.").small().color(Color32::GRAY));
+        ui.label(RichText::new("Die Datenbank ist das Gedächtnis des Programms: Suchergebnisse, erkannte Laufwerke und das Protokoll aller Verschiebungen. Sie enthält keine Dateiinhalte.").small().color(hinweis()));
         for (ort, text) in [
             (DbOrt::System, "Auf diesem Computer (Benutzerprofil) – Standard"),
             (
@@ -35,7 +30,7 @@ impl App {
                     *umzug = Some(ort);
                 }
             });
-            ui.label(RichText::new(format!("      {pfad}")).small().color(Color32::GRAY));
+            ui.label(RichText::new(format!("      {pfad}")).small().color(hinweis()));
         }
         ui.add_space(12.0);
 
@@ -60,7 +55,7 @@ impl App {
                 }
             }
         });
-        ui.label(RichText::new("Liegt der eigene Ordner auf einem anderen Laufwerk, wird kopiert und geprüft statt umbenannt – langsamer und braucht Platz.").small().color(Color32::GRAY));
+        ui.label(RichText::new("Liegt der eigene Ordner auf einem anderen Laufwerk, wird kopiert und geprüft statt umbenannt – langsamer und braucht Platz.").small().color(hinweis()));
         ui.add_space(12.0);
 
         let mut geaendert = false;
@@ -77,7 +72,7 @@ impl App {
             ),
         ] {
             ui.label(RichText::new(titel).strong());
-            ui.label(RichText::new(erklaerung).small().color(Color32::GRAY));
+            ui.label(RichText::new(erklaerung).small().color(hinweis()));
             let mut weg = None;
             for (i, p) in liste.iter().enumerate() {
                 ui.horizontal(|ui| {
@@ -127,7 +122,7 @@ impl App {
         ui.label(
             RichText::new("Auch mit der Tastatur: Strg und + / Strg und - / Strg und 0. Bedienung ohne Maus: Tab wechselt zwischen den Schaltflächen, Leertaste oder Eingabetaste löst sie aus.")
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
         );
         ui.add_space(10.0);
 
@@ -135,7 +130,7 @@ impl App {
         ui.label(
             RichText::new("Das Protokoll hält Fehler und wichtige Schritte fest – hilfreich, wenn etwas nicht klappt. Die Datenbank wird täglich automatisch gesichert (die letzten 3 Sicherungen).")
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
         );
         ui.horizontal_wrapped(|ui| {
             if ui.button("Protokoll öffnen").clicked() {
@@ -174,6 +169,12 @@ impl App {
         }
         ui.add_space(10.0);
 
+        let a = self.sprachmodell_wahl(ui);
+        if !matches!(a, Aktion::Nichts) {
+            aktion = a;
+        }
+        ui.add_space(10.0);
+
         ui.label(RichText::new("KI (Themen mit KI)").strong());
         self.ki_status(ui);
         if ui
@@ -190,7 +191,7 @@ impl App {
                 ui.set_width(460.0);
                 ui.heading("Speicherort der Datenbank ändern");
                 ui.label("Sollen die bisherigen Daten (gespeicherte Suchergebnisse, Verlauf, Protokoll) mitgenommen werden?");
-                ui.label(RichText::new("Empfohlen: Mitnehmen. Ohne Mitnehmen beginnt das Programm am neuen Ort ohne Gedächtnis; Quarantänen bleiben über ihr eigenes Protokoll erreichbar.").small().color(Color32::GRAY));
+                ui.label(RichText::new("Empfohlen: Mitnehmen. Ohne Mitnehmen beginnt das Programm am neuen Ort ohne Gedächtnis; Quarantänen bleiben über ihr eigenes Protokoll erreichbar.").small().color(hinweis()));
                 ui.add_space(8.0);
                 let mut r = None;
                 ui.horizontal(|ui| {

@@ -10,6 +10,7 @@ pub mod analyse;
 pub mod bericht;
 pub mod format;
 pub mod hash;
+pub mod heic;
 pub mod metadaten;
 pub mod modell;
 pub mod quarantaene;

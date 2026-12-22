@@ -194,124 +194,158 @@ fn quarantaene_basis(e: &Ergebnis, datei: &Path, ort: &QuarantaeneOrt) -> Option
     }
 }
 
+/// Eine Datei, die in die Quarantäne soll.
+struct Wegzulegen<'a> {
+    datei: &'a Datei,
+    hardlinks: bool,
+    hash: Option<&'a str>,
+    /// Zu behaltendes Exemplar (bei Duplikaten)
+    behalten: Option<std::rc::Rc<same_file::Handle>>,
+}
+
 /// Plan: nicht behaltene Duplikate in die Quarantäne (Standard: im
 /// jeweiligen Quellordner; sonst im gewählten Ordner).
 pub fn quarantaene_planen(e: &Ergebnis, auswahl: &[Auswahl], ort: &QuarantaeneOrt) -> Plan {
-    let stempel = chrono::Local::now().format("%Y-%m-%d_%H%M").to_string();
-    let mut aktionen = Vec::new();
     let mut hinweise = Vec::new();
-    let mut warnungen = Vec::new();
-    // Quarantäne-Ordner je Basis + laufende Nummer
-    let mut ordner: Vec<(PathBuf, PathBuf, usize)> = Vec::new(); // (basis, ordner, nr)
-
+    let mut liste = Vec::new();
     for a in auswahl {
         let Some(g) = e.gruppen.get(a.gruppe) else { continue };
         let Some(behalten) = g.exemplare.get(a.behalten) else { continue };
-        let behalten_handle = same_file::Handle::from_path(&behalten.datei.pfad).ok();
-        if behalten_handle.is_none() {
+        let Ok(handle) = same_file::Handle::from_path(&behalten.datei.pfad) else {
             hinweise.push(Fehler {
                 pfad: behalten.datei.pfad.clone(),
                 meldung: "Zu behaltende Datei nicht mehr vorhanden – Gruppe wird nicht bearbeitet".into(),
             });
             continue;
-        }
+        };
+        let handle = std::rc::Rc::new(handle);
         for (i, ex) in g.exemplare.iter().enumerate() {
-            if i == a.behalten {
-                continue;
+            if i != a.behalten {
+                liste.push(Wegzulegen {
+                    datei: &ex.datei,
+                    hardlinks: !ex.hardlinks.is_empty(),
+                    hash: Some(&g.hash),
+                    behalten: Some(handle.clone()),
+                });
             }
-            let d = &ex.datei;
-            let hinweis = |m: &str| Fehler { pfad: d.pfad.clone(), meldung: m.into() };
-            if !ex.hardlinks.is_empty() {
-                hinweise.push(hinweis("Hat Hardlinks – Verschieben würde keinen Platz frei machen"));
-                continue;
-            }
-            let meta = match fs::symlink_metadata(&d.pfad) {
-                Ok(m) if m.is_file() => m,
-                Ok(_) => {
-                    hinweise.push(hinweis("Ist keine normale Datei mehr"));
-                    continue;
-                }
-                Err(err) => {
-                    hinweises_push(&mut hinweise, &d.pfad, &err);
-                    continue;
-                }
-            };
-            if meta.len() != d.groesse || zeit_ns(meta.modified().ok()) != zeit_ns(d.geaendert) {
-                hinweise.push(hinweis("Seit der Suche verändert – bitte erneut suchen"));
-                continue;
-            }
-            if same_file::Handle::from_path(&d.pfad).ok() == behalten_handle {
-                hinweise.push(hinweis("Ist dieselbe Datei wie die zu behaltende (Hardlink)"));
-                continue;
-            }
-            let info = match plattform::laufwerk_von(&d.pfad, &meta) {
-                Ok(i) => i,
-                Err(err) => {
-                    hinweise.push(hinweis(&format!("Laufwerk nicht erkannt: {err}")));
-                    continue;
-                }
-            };
-            if info.nur_lesbar {
-                hinweise.push(hinweis(
-                    "Laufwerk ist nur lesbar eingebunden (unter Linux z. B. nach Windows-Schnellstart) – keine Änderung möglich",
-                ));
-                continue;
-            }
-            let Some(basis) = quarantaene_basis(e, &d.pfad, ort) else {
-                hinweise.push(hinweis("Kein Ort für die Quarantäne gefunden"));
-                continue;
-            };
-            let gleich = plattform::gleiches_laufwerk(&d.pfad, &basis).unwrap_or(false);
-            // Länge am Ziel prüfen [S10] (Quarantäne-Namen sind kurz, der Ort evtl. tief)
-            let (ziel_wurzel, ziel_fs) = if gleich {
-                (info.wurzel.clone(), info.dateisystem.clone())
-            } else {
-                let mut p = basis.as_path();
-                while !p.exists() {
-                    match p.parent() {
-                        Some(x) => p = x,
-                        None => break,
-                    }
-                }
-                fs::metadata(p)
-                    .ok()
-                    .and_then(|m| plattform::laufwerk_von(p, &m).ok())
-                    .map(|l| (l.wurzel, l.dateisystem))
-                    .unwrap_or_default()
-            };
-            let probe = basis.join(QUARANTAENE).join(&stempel).join(quarantaene_name(9999, &d.pfad));
-            if let Some(grund) =
-                plattform::pfad_zu_lang(&probe, &ziel_wurzel, plattform::windows_namensregeln(&ziel_fs))
-            {
-                hinweise.push(hinweis(&grund));
-                continue;
-            }
-            let pos = match ordner.iter().position(|(b, _, _)| *b == basis) {
-                Some(p) => p,
-                None => {
-                    let mut q = basis.join(QUARANTAENE).join(&stempel);
-                    let mut n = 2;
-                    while q.exists() {
-                        q = basis.join(QUARANTAENE).join(format!("{stempel}_{n}"));
-                        n += 1;
-                    }
-                    ordner.push((basis.clone(), q, 0));
-                    ordner.len() - 1
-                }
-            };
-            ordner[pos].2 += 1;
-            let ziel = ordner[pos].1.join(quarantaene_name(ordner[pos].2, &d.pfad));
-            aktionen.push(GeplanteAktion {
-                quelle: d.pfad.clone(),
-                ziel,
-                datei_id: d.id,
-                groesse: d.groesse,
-                mtime_ns: zeit_ns(d.geaendert),
-                hash: Some(g.hash.clone()),
-                gleiches_laufwerk: gleich,
-                quelle_behalten: false,
-            });
         }
+    }
+    quarantaene_aus_liste(e, liste, ort, hinweise)
+}
+
+/// Plan: einzelne, vom Nutzer gewählte Dateien in die Quarantäne
+/// (Vorschläge „Kann wahrscheinlich weg“, 0.9).
+pub fn quarantaene_einzeln(quellen: &[PathBuf], dateien: &[Datei], ort: &QuarantaeneOrt) -> Plan {
+    let e = Ergebnis { quellen: quellen.to_vec(), ..Default::default() };
+    let liste = dateien.iter().map(|datei| Wegzulegen { datei, hardlinks: false, hash: None, behalten: None }).collect();
+    quarantaene_aus_liste(&e, liste, ort, Vec::new())
+}
+
+fn quarantaene_aus_liste(
+    e: &Ergebnis,
+    liste: Vec<Wegzulegen>,
+    ort: &QuarantaeneOrt,
+    mut hinweise: Vec<Fehler>,
+) -> Plan {
+    let stempel = chrono::Local::now().format("%Y-%m-%d_%H%M").to_string();
+    let mut aktionen = Vec::new();
+    let mut warnungen = Vec::new();
+    // Quarantäne-Ordner je Basis + laufende Nummer
+    let mut ordner: Vec<(PathBuf, PathBuf, usize)> = Vec::new(); // (basis, ordner, nr)
+
+    for w in liste {
+        let d = w.datei;
+        let hinweis = |m: &str| Fehler { pfad: d.pfad.clone(), meldung: m.into() };
+        if w.hardlinks {
+            hinweise.push(hinweis("Hat Hardlinks – Verschieben würde keinen Platz frei machen"));
+            continue;
+        }
+        let meta = match fs::symlink_metadata(&d.pfad) {
+            Ok(m) if m.is_file() => m,
+            Ok(_) => {
+                hinweise.push(hinweis("Ist keine normale Datei mehr"));
+                continue;
+            }
+            Err(err) => {
+                hinweises_push(&mut hinweise, &d.pfad, &err);
+                continue;
+            }
+        };
+        if meta.len() != d.groesse || zeit_ns(meta.modified().ok()) != zeit_ns(d.geaendert) {
+            hinweise.push(hinweis("Seit der Suche verändert – bitte erneut suchen"));
+            continue;
+        }
+        if w.behalten.as_ref().is_some_and(|b| same_file::Handle::from_path(&d.pfad).is_ok_and(|h| h == **b)) {
+            hinweise.push(hinweis("Ist dieselbe Datei wie die zu behaltende (Hardlink)"));
+            continue;
+        }
+        let info = match plattform::laufwerk_von(&d.pfad, &meta) {
+            Ok(i) => i,
+            Err(err) => {
+                hinweise.push(hinweis(&format!("Laufwerk nicht erkannt: {err}")));
+                continue;
+            }
+        };
+        if info.nur_lesbar {
+            hinweise.push(hinweis(
+                "Laufwerk ist nur lesbar eingebunden (unter Linux z. B. nach Windows-Schnellstart) – keine Änderung möglich",
+            ));
+            continue;
+        }
+        let Some(basis) = quarantaene_basis(e, &d.pfad, ort) else {
+            hinweise.push(hinweis("Kein Ort für die Quarantäne gefunden"));
+            continue;
+        };
+        let gleich = plattform::gleiches_laufwerk(&d.pfad, &basis).unwrap_or(false);
+        // Länge am Ziel prüfen [S10] (Quarantäne-Namen sind kurz, der Ort evtl. tief)
+        let (ziel_wurzel, ziel_fs) = if gleich {
+            (info.wurzel.clone(), info.dateisystem.clone())
+        } else {
+            let mut p = basis.as_path();
+            while !p.exists() {
+                match p.parent() {
+                    Some(x) => p = x,
+                    None => break,
+                }
+            }
+            fs::metadata(p)
+                .ok()
+                .and_then(|m| plattform::laufwerk_von(p, &m).ok())
+                .map(|l| (l.wurzel, l.dateisystem))
+                .unwrap_or_default()
+        };
+        let probe = basis.join(QUARANTAENE).join(&stempel).join(quarantaene_name(9999, &d.pfad));
+        if let Some(grund) =
+            plattform::pfad_zu_lang(&probe, &ziel_wurzel, plattform::windows_namensregeln(&ziel_fs))
+        {
+            hinweise.push(hinweis(&grund));
+            continue;
+        }
+        let pos = match ordner.iter().position(|(b, _, _)| *b == basis) {
+            Some(p) => p,
+            None => {
+                let mut q = basis.join(QUARANTAENE).join(&stempel);
+                let mut n = 2;
+                while q.exists() {
+                    q = basis.join(QUARANTAENE).join(format!("{stempel}_{n}"));
+                    n += 1;
+                }
+                ordner.push((basis.clone(), q, 0));
+                ordner.len() - 1
+            }
+        };
+        ordner[pos].2 += 1;
+        let ziel = ordner[pos].1.join(quarantaene_name(ordner[pos].2, &d.pfad));
+        aktionen.push(GeplanteAktion {
+            quelle: d.pfad.clone(),
+            ziel,
+            datei_id: d.id,
+            groesse: d.groesse,
+            mtime_ns: zeit_ns(d.geaendert),
+            hash: w.hash.map(str::to_string),
+            gleiches_laufwerk: gleich,
+            quelle_behalten: false,
+        });
     }
     let zielordner: Vec<PathBuf> = ordner.into_iter().map(|(_, o, _)| o).collect();
     if aktionen.iter().any(|a| !a.gleiches_laufwerk) {

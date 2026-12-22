@@ -75,28 +75,30 @@ Linux Mint:
 
 5. DER ERSTE DURCHLAUF
 ----------------------
-a) Ordner wählen: "Ordner hinzufügen ..." und den Testordner auswählen
-   (oder den Pfad eintippen und Eingabetaste drücken).
+a) Ordner wählen: "Ordner hinzufügen ...", den Ordner ins Fenster
+   ziehen oder den Pfad eintippen und Eingabetaste drücken.
 b) "Duplikate suchen" klicken. Der Fortschritt wird angezeigt; Abbrechen
    ist jederzeit möglich, beim nächsten Mal geht es weiter.
 c) Im Ergebnis siehst du Gruppen gleicher Dateien. Je Gruppe ist eine
-   Datei zum Behalten vorgeschlagen. "Ausgewählte Duplikate in die
-   Quarantäne ..." zeigt
-   zuerst eine Vorschau; erst nach "Jetzt verschieben" passiert etwas.
-d) Zurück auf der Startseite: "Dateien sortieren ..." -> Ziel wählen ->
+   Datei zum Behalten vorgeschlagen. "In Quarantäne verschieben ..."
+   zeigt zuerst eine Vorschau; erst nach deiner Bestätigung passiert
+   etwas.
+d) Zurück auf der Startseite: "Sortieren ..." -> Ziel wählen ->
    "Vorschau erstellen". In der Vorschau mit "Ordner" ansehen, wie es
    danach aussieht. Dann ausführen.
 e) Danach fragt das Programm, ob zusätzlich mit der KI nach Themen
    geordnet werden soll. Themen ankreuzen, eigene hinzufügen, starten.
    Was die KI nicht sicher weiß, fragt sie mit Vorschaubildern nach.
-f) Gefällt etwas nicht: "Verlauf ..." -> "Rückgängig machen".
-   Duplikate zurückholen: "Quarantäne verwalten ..." -> "Zurückholen ...".
+f) Gefällt etwas nicht: oben "Verlauf" -> "Rückgängig machen".
+   Duplikate zurückholen: oben "Quarantäne" -> "Zurückholen ...".
+g) KI-Vorschläge: Startseite -> "Vorschläge und Suche ..." (siehe
+   LIESMICH.txt).
 
 
 6. QUARANTÄNE LEEREN
 --------------------
 Die Startseite zeigt, wie viel in der Quarantäne liegt. Wenn nach einiger
-Zeit nichts fehlt: "Quarantäne verwalten ..." -> "Endgültig löschen ...".
+Zeit nichts fehlt: oben "Quarantäne" -> "Endgültig löschen ...".
 Erst dann wird Platz frei.
 
 

@@ -1,208 +1,352 @@
-//! Stufe 3: Sprachmodell mit Bildverständnis (Qwen3.5, Apache 2.0) über
-//! llama.cpp, nur Prozessor [F28, F29].
+//! Sprachmodell (z. B. Qwen oder Gemma) über llama.cpp, nur Prozessor
+//! (Version 0.9).
 //!
-//! Die Antwort wird auf die Themen begrenzt: Statt freien Text erzeugen zu
-//! lassen, werden nur die Wahrscheinlichkeiten der erlaubten Antwortwörter
-//! verglichen (gleiche Wirkung wie eine Grammatik, liefert zusätzlich die
-//! Sicherheit). Deutsch und Englisch werden gleichermaßen verstanden.
+//! Das Modell wählt der Nutzer selbst: eine GGUF-Datei in einem eigenen
+//! Unterordner von `modelle`, für Bilder zusätzlich die mmproj-Datei. Vor
+//! der Auswahl läuft ein Selbsttest in einem eigenen Hilfsprozess – stürzt
+//! llama.cpp an einer Datei ab, läuft das Programm weiter.
+//!
+//! Das Modell macht nur Vorschläge (Themen, „aufheben?“); es verschiebt nie
+//! selbst etwas.
 
-use std::num::NonZeroU32;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use llama_cpp_2::context::params::LlamaContextParams;
-use llama_cpp_2::context::LlamaContext;
-use llama_cpp_2::llama_backend::LlamaBackend;
-use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::params::LlamaModelParams;
-use llama_cpp_2::model::LlamaModel;
-use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
-use llama_cpp_2::token::LlamaToken;
+/// Argument für den Hilfsprozess „Selbsttest“.
+pub const TEST_ARGUMENT: &str = "--ki-selbsttest";
+const MARKE: &str = "\u{1e}DS-TEST\u{1e}";
+const TEST_ZEITLIMIT: Duration = Duration::from_secs(600);
 
-use crate::thema::{Befund, Thema};
+static HILFSPROGRAMM: OnceLock<PathBuf> = OnceLock::new();
 
-const KONTEXT: u32 = 2048;
-const STAPEL: u32 = 512;
-/// Höchstzahl Bild-Token: genug für die Einordnung, schnell auf dem Prozessor.
-const BILD_TOKEN: i32 = 256;
-/// Längere Bildseite vor der Übergabe an das Modell.
-const BILD_PIXEL: u32 = 768;
-
-fn backend() -> Result<&'static LlamaBackend, String> {
-    static B: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
-    B.get_or_init(|| {
-        llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default().with_logs_enabled(false));
-        let mut b = LlamaBackend::init().map_err(|e| format!("KI-Bibliothek: {e}"))?;
-        b.void_logs();
-        Ok(b)
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+pub fn hilfsprogramm_setzen(exe: PathBuf) {
+    let _ = HILFSPROGRAMM.set(exe);
 }
 
-pub struct Sprachmodell {
-    modell: LlamaModel,
-    projektor: Option<MtmdContext>,
-    /// erstes Token je Antwortwort
-    woerter: Vec<(Thema, LlamaToken)>,
-    threads: i32,
+/// Ist das Sprachmodell in diesem Programm eingebaut?
+pub const EINGEBAUT: bool = cfg!(feature = "sprachmodell");
+
+/// Art der Gesprächs-Vorlage, aus der Vorlage im Modell erkannt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vorlage {
+    /// Qwen und andere mit ChatML; `denkt`: leeren Denkblock vorgeben
+    ChatMl { denkt: bool },
+    Gemma3,
+    Gemma4,
 }
 
-fn fehler(e: impl std::fmt::Display) -> String {
-    format!("Sprachmodell: {e}")
-}
-
-const SYSTEM: &str = "Du ordnest Dateien in Themen ein. You sort files into topics. Antworte mit genau einem Wort.";
-
-const BILD_FRAGE: &str = "Zu welchem Thema gehört dieses Bild? Antworte mit genau einem Wort:\n\
-screenshot = Bildschirmfoto/Screenshot vom Computer oder Handy, App, Webseite, Chat, Meme\n\
-foto = selbst aufgenommenes Foto: Personen, Landschaft, Tiere, Essen, Gegenstände, Gebäude\n\
-rechnung = Rechnung, Quittung, Kassenbon (auch englisch: invoice, receipt, bill)\n\
-vertrag = Vertrag oder Vereinbarung (auch englisch: contract, agreement)\n\
-unklar = nichts davon: Grafik, Zeichnung, Muster, Logo, Symbol oder nicht erkennbar";
-
-const TEXT_FRAGE: &str = "Ist dieses Dokument eine Rechnung oder ein Vertrag? Antworte mit genau einem Wort:\n\
-rechnung = Rechnung, Quittung, Kassenbon, Gutschrift (auch englisch: invoice, receipt, bill)\n\
-vertrag = Vertrag, Vereinbarung, Vertragsbedingungen (auch englisch: contract, agreement, lease)\n\
-unklar = etwas anderes (z. B. Brief, Anleitung, Bescheid, Angebot)\n\
-Wichtig: Fordert das Dokument zur Zahlung eines Betrags auf, ist es eine rechnung – auch wenn es sich auf \
-einen Vertrag bezieht. Ein vertrag regelt Rechte und Pflichten der Vertragsparteien und wird unterschrieben.";
-
-fn chat(nutzer: &str) -> String {
-    // Qwen-Chatformat; der leere Denkblock schaltet das "Nachdenken" ab
-    format!(
-        "<|im_start|>system\n{SYSTEM}<|im_end|>\n<|im_start|>user\n{nutzer}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
-    )
-}
-
-impl Sprachmodell {
-    pub fn laden(modell: &Path, projektor: Option<&Path>) -> Result<Self, String> {
-        if !plattform::prozessor_ki_tauglich() {
-            return Err(
-                "Der Prozessor unterstützt die nötigen Befehle (AVX2) nicht – das Sprachmodell kann hier nicht laufen."
-                    .into(),
-            );
-        }
-        let b = backend()?;
-        let modell = LlamaModel::load_from_file(b, modell, &LlamaModelParams::default()).map_err(fehler)?;
-        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8) as i32;
-        let projektor = match projektor {
-            Some(p) => {
-                let params = MtmdContextParams {
-                    use_gpu: false,
-                    print_timings: false,
-                    n_threads: threads,
-                    image_max_tokens: BILD_TOKEN,
-                    ..MtmdContextParams::default()
-                };
-                let s = p.to_str().ok_or_else(|| fehler("Pfad des Projektors nicht lesbar"))?;
-                Some(MtmdContext::init_from_file(s, &modell, &params).map_err(fehler)?)
-            }
-            None => None,
-        };
-        let vocab = modell.vocab();
-        let mut woerter = Vec::new();
-        for t in [Thema::Screenshot, Thema::Foto, Thema::Rechnung, Thema::Vertrag, Thema::Unklar] {
-            let tok = vocab.tokenize(t.kennung().as_bytes(), false, false);
-            let erstes = *tok.first().ok_or_else(|| fehler("Antwortwort nicht darstellbar"))?;
-            if woerter.iter().any(|(_, x)| *x == erstes) {
-                return Err(fehler("Modell wird nicht unterstützt (Antwortwörter nicht unterscheidbar)"));
-            }
-            woerter.push((t, erstes));
-        }
-        Ok(Sprachmodell { modell, projektor, woerter, threads })
-    }
-
-    pub fn kann_bilder(&self) -> bool {
-        self.projektor.is_some()
-    }
-
-    fn kontext(&self) -> Result<LlamaContext<'_>, String> {
-        let p = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(KONTEXT))
-            .with_n_batch(STAPEL)
-            .with_n_ubatch(STAPEL)
-            .with_n_threads(self.threads)
-            .with_n_threads_batch(self.threads);
-        self.modell.new_context(backend()?, p).map_err(fehler)
-    }
-
-    /// Wahrscheinlichkeiten der erlaubten Antworten aus den letzten Logits.
-    fn auswerten(&self, ctx: &LlamaContext<'_>, erlaubt: &[Thema], grund: &str) -> Befund {
-        let logits = ctx.get_logits_ith(-1);
-        let werte: Vec<(Thema, f32)> = self
-            .woerter
-            .iter()
-            .filter(|(t, _)| erlaubt.contains(t))
-            .map(|(t, tok)| (*t, logits.get(tok.0 as usize).copied().unwrap_or(f32::MIN)))
-            .collect();
-        let max = werte.iter().map(|(_, l)| *l).fold(f32::MIN, f32::max);
-        let summe: f32 = werte.iter().map(|(_, l)| (l - max).exp()).sum();
-        let (thema, l) = werte.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((Thema::Unklar, 0.0));
-        let p = (l - max).exp() / summe.max(f32::MIN_POSITIVE);
-        let pz = (p * 100.0).round() as u32;
-        if thema == Thema::Unklar {
-            Befund::unklar(3, format!("{grund}: keins der Themen ({pz} %)"))
+impl Vorlage {
+    pub fn erkennen(vorlage: &str) -> Vorlage {
+        if vorlage.contains("<|turn>") {
+            Vorlage::Gemma4
+        } else if vorlage.contains("<start_of_turn>") {
+            Vorlage::Gemma3
         } else {
-            Befund::neu(thema, p, 3, format!("{grund}: {} ({pz} %)", thema.name()))
+            Vorlage::ChatMl { denkt: vorlage.contains("<think>") }
         }
     }
 
-    /// Bild einordnen.
-    pub fn bild(&mut self, pfad: &Path) -> Result<Befund, String> {
-        if self.projektor.is_none() {
-            return Err(fehler("kein Bild-Projektor vorhanden"));
+    pub fn bauen(self, system: &str, nutzer: &str) -> String {
+        match self {
+            Vorlage::ChatMl { denkt } => {
+                let d = if denkt { "<think>\n\n</think>\n\n" } else { "" };
+                format!("<|im_start|>system\n{system}<|im_end|>\n<|im_start|>user\n{nutzer}<|im_end|>\n<|im_start|>assistant\n{d}")
+            }
+            Vorlage::Gemma3 => {
+                format!("<start_of_turn>user\n{system}\n\n{nutzer}<end_of_turn>\n<start_of_turn>model\n")
+            }
+            Vorlage::Gemma4 => format!("<|turn>system\n{system}<turn|>\n<|turn>user\n{nutzer}<turn|>\n<|turn>model\n"),
         }
-        let bild = image::ImageReader::open(pfad)
-            .map_err(fehler)?
-            .with_guessed_format()
-            .map_err(fehler)?
-            .decode()
-            .map_err(|e| format!("Bild nicht lesbar: {e}"))?;
-        let bild = bild.thumbnail(BILD_PIXEL, BILD_PIXEL).to_rgb8();
-        let bitmap = MtmdBitmap::from_image_data(bild.width(), bild.height(), bild.as_raw()).map_err(fehler)?;
-        let text = chat(&format!("{}\n{BILD_FRAGE}", llama_cpp_2::mtmd::mtmd_default_marker()));
-        let mut projektor = self.projektor.take().ok_or_else(|| fehler("kein Bild-Projektor vorhanden"))?;
-        let r = (|| {
-            let chunks = projektor
-                .tokenize(MtmdInputText { text, add_special: false, parse_special: true }, &[&bitmap])
-                .map_err(fehler)?;
+    }
+}
+
+/// Selbsttest im eigenen Prozess (Aufruf durch den Hilfsprozess und Tests).
+pub fn selbsttest_direkt(modell: &Path, projektor: Option<&Path>) -> Result<String, String> {
+    let start = Instant::now();
+    let mut m = Sprachmodell::laden(modell, projektor)?;
+    let laden = start.elapsed();
+    let start = Instant::now();
+    let antwort = m.antworten(
+        "Du antwortest kurz auf Deutsch.",
+        "Worum geht es in diesem Text? Antworte mit einem Wort.\n\nText: Rechnung für Reifenwechsel und Inspektion Ihres Fahrzeugs.",
+        None,
+        12,
+    )?;
+    if antwort.trim().is_empty() {
+        return Err("Das Modell liefert keine Antwort.".into());
+    }
+    let mut bilder = "ohne Bildverständnis (keine mmproj-Datei)".to_string();
+    if m.kann_bilder() {
+        let rot = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(224, 224, image::Rgb([220, 20, 20])));
+        m.antworten("Du antwortest kurz auf Deutsch.", "Welche Farbe hat das Bild?", Some(&rot), 8)?;
+        bilder = "mit Bildverständnis".to_string();
+    }
+    Ok(format!(
+        "Funktioniert, {bilder}. Laden {:.0} s, Testantwort {:.0} s („{}“).",
+        laden.as_secs_f64(),
+        start.elapsed().as_secs_f64(),
+        antwort.trim()
+    ))
+}
+
+/// Für `main`: Wurde das Programm als Hilfsprozess gestartet?
+pub fn hilfsprozess_argumente(args: &[OsString]) -> Option<i32> {
+    if args.len() < 3 || args[1] != TEST_ARGUMENT {
+        return None;
+    }
+    let r = selbsttest_direkt(Path::new(&args[2]), args.get(3).map(Path::new));
+    let (code, text) = match r {
+        Ok(t) => (0, format!("OK|{t}")),
+        Err(t) => (1, format!("FEHLER|{t}")),
+    };
+    println!("{MARKE}{text}");
+    Some(code)
+}
+
+/// Selbsttest in einem eigenen Prozess [Wunsch: Modellwahl mit Prüfung].
+pub fn selbsttest(modell: &Path, projektor: Option<&Path>) -> Result<String, String> {
+    let Some(exe) = HILFSPROGRAMM.get() else { return selbsttest_direkt(modell, projektor) };
+    let mut cmd = Command::new(exe);
+    cmd.arg(TEST_ARGUMENT).arg(modell).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    if let Some(p) = projektor {
+        cmd.arg(p);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut kind = cmd.spawn().map_err(|e| format!("Selbsttest nicht startbar: {e}"))?;
+    let mut ausgabe = kind.stdout.take().ok_or("Selbsttest ohne Ausgabe")?;
+    let leser = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut ausgabe, &mut s);
+        s
+    });
+    let start = Instant::now();
+    while kind.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if start.elapsed() > TEST_ZEITLIMIT {
+            let _ = kind.kill();
+            let _ = kind.wait();
+            return Err("Zeitlimit überschritten – das Modell ist für diesen Rechner zu langsam.".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let s = leser.join().unwrap_or_default();
+    match s.split_once(MARKE).map(|x| x.1.trim()) {
+        Some(t) => match t.split_once('|') {
+            Some(("OK", text)) => Ok(text.to_string()),
+            Some((_, text)) => Err(text.to_string()),
+            None => Err("Unerwartete Antwort des Selbsttests.".into()),
+        },
+        None => Err("Das Modell hat den Test zum Absturz gebracht – vermutlich wird dieser Modelltyp noch nicht unterstützt oder die Datei ist beschädigt.".into()),
+    }
+}
+
+#[cfg(not(feature = "sprachmodell"))]
+mod laufzeit {
+    use std::path::Path;
+
+    /// Platzhalter, wenn ohne Sprachmodell gebaut wurde.
+    pub struct Sprachmodell;
+
+    impl Sprachmodell {
+        pub fn laden(_: &Path, _: Option<&Path>) -> Result<Self, String> {
+            Err("Dieses Programm wurde ohne Sprachmodell gebaut.".into())
+        }
+        pub fn kann_bilder(&self) -> bool {
+            false
+        }
+        pub fn antworten(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: Option<&image::DynamicImage>,
+            _: usize,
+        ) -> Result<String, String> {
+            Err("ohne Sprachmodell".into())
+        }
+    }
+}
+
+#[cfg(feature = "sprachmodell")]
+mod laufzeit {
+    use std::num::NonZeroU32;
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    use llama_cpp_2::context::params::LlamaContextParams;
+    use llama_cpp_2::context::LlamaContext;
+    use llama_cpp_2::llama_backend::LlamaBackend;
+    use llama_cpp_2::llama_batch::LlamaBatch;
+    use llama_cpp_2::model::params::LlamaModelParams;
+    use llama_cpp_2::model::LlamaModel;
+    use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
+    use llama_cpp_2::sampling::LlamaSampler;
+    use llama_cpp_2::token::LlamaToken;
+
+    use super::Vorlage;
+
+    const KONTEXT: u32 = 4096;
+    const STAPEL: u32 = 512;
+    const BILD_TOKEN: i32 = 256;
+    const BILD_PIXEL: u32 = 768;
+
+    fn fehler(e: impl std::fmt::Display) -> String {
+        format!("Sprachmodell: {e}")
+    }
+
+    fn backend() -> Result<&'static LlamaBackend, String> {
+        static B: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
+        B.get_or_init(|| {
+            llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default().with_logs_enabled(false));
+            let mut b = LlamaBackend::init().map_err(|e| format!("KI-Bibliothek: {e}"))?;
+            b.void_logs();
+            Ok(b)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+    }
+
+    pub struct Sprachmodell {
+        modell: LlamaModel,
+        projektor: Option<MtmdContext>,
+        vorlage: Vorlage,
+        threads: i32,
+    }
+
+    impl Sprachmodell {
+        pub fn laden(modell: &Path, projektor: Option<&Path>) -> Result<Self, String> {
+            if !plattform::prozessor_ki_tauglich() {
+                return Err("Der Prozessor unterstützt die nötigen Befehle (AVX2) nicht – das Sprachmodell kann hier nicht laufen.".into());
+            }
+            let b = backend()?;
+            let modell = LlamaModel::load_from_file(b, modell, &LlamaModelParams::default()).map_err(|e| {
+                format!("Die Modelldatei lässt sich nicht laden – beschädigt oder dieser Modelltyp wird nicht unterstützt ({e}).")
+            })?;
+            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8) as i32;
+            let projektor = match projektor {
+                Some(p) => {
+                    let params = MtmdContextParams {
+                        use_gpu: false,
+                        print_timings: false,
+                        n_threads: threads,
+                        image_max_tokens: BILD_TOKEN,
+                        ..MtmdContextParams::default()
+                    };
+                    let s = p.to_str().ok_or_else(|| fehler("Pfad der mmproj-Datei nicht lesbar"))?;
+                    Some(MtmdContext::init_from_file(s, &modell, &params).map_err(fehler)?)
+                }
+                None => None,
+            };
+            let vorlage = modell.chat_template(None).ok().and_then(|t| t.to_string().ok()).unwrap_or_default();
+            Ok(Sprachmodell { modell, projektor, vorlage: Vorlage::erkennen(&vorlage), threads })
+        }
+
+        pub fn kann_bilder(&self) -> bool {
+            self.projektor.is_some()
+        }
+
+        fn kontext(&self) -> Result<LlamaContext<'_>, String> {
+            let p = LlamaContextParams::default()
+                .with_n_ctx(NonZeroU32::new(KONTEXT))
+                .with_n_batch(STAPEL)
+                .with_n_ubatch(STAPEL)
+                .with_n_threads(self.threads)
+                .with_n_threads_batch(self.threads);
+            self.modell.new_context(backend()?, p).map_err(fehler)
+        }
+
+        /// Freie Antwort mit höchstens `max` Wortstücken (immer das
+        /// wahrscheinlichste, damit das Ergebnis wiederholbar ist).
+        pub fn antworten(
+            &mut self,
+            system: &str,
+            nutzer: &str,
+            bild: Option<&image::DynamicImage>,
+            max: usize,
+        ) -> Result<String, String> {
+            let mut projektor = self.projektor.take();
+            let r = self.erzeugen(projektor.as_mut(), system, nutzer, bild, max);
+            self.projektor = projektor;
+            r
+        }
+
+        fn erzeugen(
+            &self,
+            projektor: Option<&mut MtmdContext>,
+            system: &str,
+            nutzer: &str,
+            bild: Option<&image::DynamicImage>,
+            max: usize,
+        ) -> Result<String, String> {
+            let vocab = self.modell.vocab();
             let mut ctx = self.kontext()?;
-            chunks.eval_chunks(&mut projektor, &mut ctx, 0, 0, STAPEL as i32, true).map_err(fehler)?;
-            Ok(self.auswerten(
-                &ctx,
-                &[Thema::Screenshot, Thema::Foto, Thema::Rechnung, Thema::Vertrag, Thema::Unklar],
-                "Sprachmodell (Bild)",
-            ))
-        })();
-        self.projektor = Some(projektor);
-        r
-    }
-
-    /// Dokument-Text einordnen (nur Rechnung / Vertrag / unklar).
-    pub fn text(&self, name: &str, auszug: &str) -> Result<Befund, String> {
-        let nutzer = format!("Dateiname: {name}\nText (Auszug):\n\"\"\"\n{auszug}\n\"\"\"\n\n{TEXT_FRAGE}");
-        let tokens = self.modell.vocab().tokenize(chat(&nutzer).as_bytes(), false, true);
-        let max = (KONTEXT - 8) as usize;
-        let tokens: Vec<LlamaToken> = if tokens.len() > max {
-            // Mitte kürzen: Anfang (Auszug) und Ende (Frage) bleiben
-            let mut t = tokens[..max / 2].to_vec();
-            t.extend_from_slice(&tokens[tokens.len() - max / 2..]);
-            t
-        } else {
-            tokens
-        };
-        let mut ctx = self.kontext()?;
-        let n = tokens.len();
-        let mut batch = LlamaBatch::new(STAPEL as usize, 1);
-        for (start, teil) in tokens.chunks(STAPEL as usize).enumerate().map(|(i, c)| (i * STAPEL as usize, c)) {
-            batch.clear();
-            for (k, tok) in teil.iter().enumerate() {
-                let pos = start + k;
-                batch.add(*tok, pos as i32, &[0], pos + 1 == n).map_err(fehler)?;
+            let mut batch = LlamaBatch::new(STAPEL as usize, 1);
+            // Position des nächsten Wortstücks und Index der letzten Ausgabe
+            let (mut pos, mut index) = match (bild, projektor) {
+                (Some(b), Some(p)) => {
+                    let rgb = b.thumbnail(BILD_PIXEL, BILD_PIXEL).to_rgb8();
+                    let bitmap = MtmdBitmap::from_image_data(rgb.width(), rgb.height(), rgb.as_raw()).map_err(fehler)?;
+                    let text = self
+                        .vorlage
+                        .bauen(system, &format!("{}\n{nutzer}", llama_cpp_2::mtmd::mtmd_default_marker()));
+                    let teile = p
+                        .tokenize(MtmdInputText { text, add_special: true, parse_special: true }, &[&bitmap])
+                        .map_err(fehler)?;
+                    let n = teile.eval_chunks(p, &mut ctx, 0, 0, STAPEL as i32, true).map_err(fehler)?;
+                    (n, -1)
+                }
+                (Some(_), None) => return Err(fehler("dieses Modell kann keine Bilder ansehen (mmproj-Datei fehlt)")),
+                (None, _) => {
+                    let mut t = vocab.tokenize(self.vorlage.bauen(system, nutzer).as_bytes(), true, true);
+                    let grenze = KONTEXT as usize - max - 8;
+                    if t.len() > grenze {
+                        // Mitte kürzen: Anfang (Auftrag) und Ende bleiben
+                        let mut k = t[..grenze / 2].to_vec();
+                        k.extend_from_slice(&t[t.len() - grenze / 2..]);
+                        t = k;
+                    }
+                    let n = t.len();
+                    let mut letzter = 0;
+                    for (start, teil) in t.chunks(STAPEL as usize).enumerate().map(|(i, c)| (i * STAPEL as usize, c)) {
+                        batch.clear();
+                        for (k, tok) in teil.iter().enumerate() {
+                            batch.add(*tok, (start + k) as i32, &[0], start + k + 1 == n).map_err(fehler)?;
+                        }
+                        ctx.decode(&mut batch).map_err(fehler)?;
+                        letzter = teil.len() as i32 - 1;
+                    }
+                    (n as i32, letzter)
+                }
+            };
+            let mut wahl = LlamaSampler::greedy();
+            let mut aus: Vec<u8> = Vec::new();
+            for _ in 0..max {
+                let token: LlamaToken = wahl.sample(&ctx, index);
+                if vocab.is_eog(token) {
+                    break;
+                }
+                aus.extend(vocab.token_to_piece(token, false, None));
+                batch.clear();
+                batch.add(token, pos, &[0], true).map_err(fehler)?;
+                ctx.decode(&mut batch).map_err(fehler)?;
+                pos += 1;
+                index = 0;
             }
-            ctx.decode(&mut batch).map_err(fehler)?;
+            Ok(String::from_utf8_lossy(&aus).into_owned())
         }
-        Ok(self.auswerten(&ctx, &[Thema::Rechnung, Thema::Vertrag, Thema::Unklar], "Sprachmodell (Text)"))
     }
+}
+
+pub use laufzeit::Sprachmodell;
+
+/// Erste sinnvolle Zeile einer Antwort, ohne Satzzeichen am Rand.
+pub fn saeubern(antwort: &str) -> String {
+    let ohne_denken = antwort.rsplit("</think>").next().unwrap_or(antwort);
+    let zeile = ohne_denken.lines().map(str::trim).find(|z| !z.is_empty()).unwrap_or("");
+    zeile.trim_matches(|c: char| !c.is_alphanumeric()).to_string()
 }

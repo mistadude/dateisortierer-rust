@@ -1,23 +1,19 @@
-DATEISORTIERER – Version 0.8
+DATEISORTIERER – Version 0.9
 ============================
 Für den ersten Start gibt es eine Schritt-für-Schritt-Anleitung:
 ANLEITUNG.txt. Diese Datei hier ist das Nachschlagewerk.
 
-NEU IN 0.8
-- Themen mit KI: Alltags-Themen und eigene Themen (siehe unten).
-- Reisen und Ereignisse aus Aufnahmeort und -zeit.
-- Sortieren nutzt die Dateiinformationen: Videos nach Aufnahmedatum,
-  Dokumente nach Erstelldatum, Musik nach Interpret und Album. Falsche
-  Kamerazeiten (z. B. 01.01.2000) werden erkannt.
-- Ähnliche Fotos und Serienbilder finden ("Weitere Werkzeuge").
-- Standort-Prüfung: Fotos mit Aufnahmeort, Kopien ohne Standort.
-- Vorschau mit Suche, Filter und Ordneransicht.
-- Erinnerung an volle Quarantäne, Schriftgröße, Protokoll und
-  Absturzbericht, tägliche Sicherung der Datenbank, kein Ruhezustand
-  während langer Vorgänge.
-- Das Hilfsprogramm "testdaten" ist nicht mehr im Paket.
-- Fehler aus 0.7 behoben: In heller Darstellung konnte das Programm
-  abstürzen, sobald ein Hinweiskasten erschien (z. B. "Fortsetzen").
+NEU IN 0.9
+- Neues Aussehen: Navigation oben (Startseite, Verlauf, Quarantäne,
+  Einstellungen), drei Karten auf der Startseite, Ordner hineinziehen,
+  Duplikate mit Vorschaubildern, lesbarere Hinweise.
+- KI-Vorschläge: Themen aus Fotos und Dokumenten, "Kann wahrscheinlich
+  weg", Belege zum Aufheben, Suche in Fotos nach Inhalt, Anlässe in den
+  Ereignisnamen (z. B. "Geburtstag in Augsburg").
+- Foto-Übersicht vor jedem Vorschlag: alle Fotos ansehen und abwählen.
+- iPhone-Fotos (HEIC) werden gelesen. Hinweis: mit erzeugten
+  Testbildern geprüft, noch nicht mit Originalen aus einem iPhone.
+- Sprachmodell wieder wählbar (freiwillig, mit Selbsttest).
 
 ABLAUF
 1. Ordner wählen (auch ganze Laufwerke, auch USB-Festplatten).
@@ -26,7 +22,7 @@ ABLAUF
 3. Je Gruppe wählen, was bleibt (Vorschlag: das älteste Exemplar; Namen
    wie "Kopie von ..." kommen bevorzugt in die Quarantäne). Die übrigen
    werden in die QUARANTÄNE verschoben – nicht gelöscht.
-4. "Dateien sortieren": nach Typ und Datum, z. B.
+4. "Sortieren": nach Typ und Datum, z. B.
    Sortiert\Fotos\2024\03\  (Fotos und Videos nach Aufnahmedatum, auch
    HEIC/RAW; Dokumente nach Erstelldatum; Musik\Interpret\Album).
 5. Auf Wunsch danach "Themen mit KI" (siehe unten).
@@ -74,7 +70,7 @@ Ortsnamen sind im Programm eingebaut (kein Internet nötig).
 
 Die KI arbeitet mit Kamera-Daten, Dateinamen, einem Bildmodell und einer
 Texterkennung (liest Text in Fotos und Scans).
-HEIC- und RAW-Fotos werden übersprungen.
+RAW-Fotos werden übersprungen.
 
 RÜCKFRAGE: Was die KI nicht sicher erkennt, zeigt sie dir danach als
 Vorschaubilder – ähnliche Bilder in einer Gruppe. Bilder anklicken, um
@@ -94,6 +90,31 @@ und in den Ordner "Dateisortierer" entpackt, sodass dort ein Ordner
 "modelle" entsteht. Ohne diesen Ordner funktioniert alles andere wie
 gewohnt; die KI nutzt dann nur Kamera-Daten, Dateinamen und Stichwörter.
 Rückgängig: wie beim Sortieren über "Verlauf".
+
+KI-VORSCHLÄGE UND FOTOSUCHE (Karte "Themen mit KI")
+"Vorschläge und Suche" -> Ordner wählen -> "Vorschläge suchen". Die KI
+schaut sich alles an (beim ersten Mal dauert das, danach ist es schnell)
+und zeigt zum Beispiel:
+  - "34 Fotos zeigen einen Hund"        -> Fotos\Hund\JJJJ
+  - "12 Dokumente zum Thema Auto"       -> Dokumente\Auto\JJJJ
+  - "5 Belege oder Dokumente zum Aufheben?" -> Dokumente\Wichtig\JJJJ
+  - "20 Bilder können wahrscheinlich weg" (verwackelt, fast schwarz, alte
+    Screenshots, Grußbilder) -> nur in die Quarantäne, nichts ist
+    vorausgewählt.
+Jeden Vorschlag kannst du öffnen: alle Dateien ansehen, groß ansehen,
+abwählen, den Ordnernamen ändern. Dann kommt wie immer die Vorschau.
+"In Fotos suchen": z. B. "Hund am Strand". Treffer kannst du in einem
+eigenen Ordner sammeln.
+Die Vorschläge zu Fotos brauchen das Bildmodell. Die KI kann sich irren
+– bitte vor dem Übernehmen ansehen.
+
+SPRACHMODELL (freiwillig)
+Verbessert die Vorschläge zu Dokumenten. Modelldatei (.gguf) und, falls
+vorhanden, die mmproj-Datei zusammen in einen Unterordner legen, z. B.
+modelle\qwen\. Dann "Einstellungen" -> "Sprachmodell" -> Modell
+anklicken. Ein Test prüft, ob es läuft; nur dann wird es übernommen.
+Ohne Sprachmodell wird nach Stichwörtern geordnet. Voraussetzung: ein
+Prozessor mit AVX2 (ab etwa 2014).
 
 WEITERE WERKZEUGE (Startseite, unten)
 - Ähnliche Fotos und Serienbilder: findet verkleinerte Kopien (z. B. aus

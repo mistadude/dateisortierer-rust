@@ -17,8 +17,17 @@ fn main() -> eframe::Result<()> {
     if args.len() == 3 && args[1] == ki::text::PDF_BILD_ARGUMENT {
         std::process::exit(ki::text::hilfsprozess_bild(std::path::Path::new(&args[2])));
     }
+    if args.len() == 4 && args[1] == kern::heic::ARGUMENT {
+        let max = args[3].to_str().and_then(|s| s.parse().ok()).unwrap_or(u32::MAX);
+        std::process::exit(kern::heic::hilfsprozess(std::path::Path::new(&args[2]), max));
+    }
+    if let Some(code) = ki::sprache::hilfsprozess_argumente(&args) {
+        std::process::exit(code);
+    }
     if let Ok(exe) = std::env::current_exe() {
-        ki::text::hilfsprogramm_setzen(exe);
+        ki::text::hilfsprogramm_setzen(exe.clone());
+        ki::sprache::hilfsprogramm_setzen(exe.clone());
+        kern::heic::hilfsprogramm_setzen(exe);
     }
     // Abstürze ins Protokoll schreiben (0.8)
     plattform::protokoll::absturz_melden(env!("CARGO_PKG_VERSION"));

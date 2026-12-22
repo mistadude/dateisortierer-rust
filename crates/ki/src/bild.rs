@@ -88,6 +88,63 @@ impl Anteile {
     }
 }
 
+/// Merkmale von Beschreibungen, mit den Vergleichswerten des Modells.
+#[derive(Debug, Clone)]
+pub struct TextMerkmale {
+    pub merkmale: Vec<Vec<f32>>,
+    pub skala: f32,
+    pub versatz: f32,
+}
+
+impl TextMerkmale {
+    /// Wahrscheinlichkeit je Beschreibung (zusammen 1) für ein Bild.
+    pub fn anteile(&self, bild: &[f32]) -> Vec<f32> {
+        let l: Vec<f32> = self.merkmale.iter().map(|t| aehnlichkeit(bild, t) * self.skala + self.versatz).collect();
+        let max = l.iter().copied().fold(f32::MIN, f32::max);
+        let e: Vec<f32> = l.iter().map(|x| (x - max).exp()).collect();
+        let summe: f32 = e.iter().sum();
+        e.into_iter().map(|x| x / summe).collect()
+    }
+}
+
+/// Kennwerte eines Bildes: [Schärfe, Helligkeit 0–255, Streuung].
+pub type Bildwerte = [f32; 3];
+
+/// Schärfe (Streuung der Laplace-Werte), mittlere Helligkeit und Streuung.
+pub fn bildwerte(grau: &image::GrayImage) -> Bildwerte {
+    let (b, h) = (grau.width() as i64, grau.height() as i64);
+    let n = (b * h).max(1) as f64;
+    let mittel = grau.pixels().map(|p| p[0] as f64).sum::<f64>() / n;
+    let streuung = (grau.pixels().map(|p| (p[0] as f64 - mittel).powi(2)).sum::<f64>() / n).sqrt();
+    let g = |x: i64, y: i64| grau.get_pixel(x as u32, y as u32)[0] as f64;
+    let (mut s, mut q, mut m) = (0.0, 0.0, 0.0);
+    for y in 1..h - 1 {
+        for x in 1..b - 1 {
+            let l = g(x - 1, y) + g(x + 1, y) + g(x, y - 1) + g(x, y + 1) - 4.0 * g(x, y);
+            s += l;
+            q += l * l;
+            m += 1.0;
+        }
+    }
+    let schaerfe = if m > 0.0 { q / m - (s / m).powi(2) } else { 0.0 };
+    [schaerfe as f32, mittel as f32, streuung as f32]
+}
+
+/// Wie `Bildmodell::vorbereiten`, dazu die Kennwerte des Bildes.
+pub fn vorbereiten(pfad: &Path) -> Result<(Vec<f32>, Bildwerte), String> {
+    let bild = oeffnen_klein(pfad, 4 * GROESSE)?;
+    let werte = bildwerte(&bild.to_luma8());
+    let rgb = bild.resize_exact(GROESSE, GROESSE, image::imageops::FilterType::Triangle).to_rgb8();
+    let n = (GROESSE * GROESSE) as usize;
+    let mut v = vec![0f32; 3 * n];
+    for (i, p) in rgb.pixels().enumerate() {
+        for k in 0..3 {
+            v[k * n + i] = p[k] as f32 / 127.5 - 1.0;
+        }
+    }
+    Ok((v, werte))
+}
+
 pub struct Bildmodell {
     vision: siglip::VisionModel,
     /// normierte Text-Merkmale [n, d]: feste Beschreibungen, dann eigene
@@ -197,16 +254,25 @@ impl Bildmodell {
 
     /// Bild für das Modell vorbereiten: 224×224, Werte −1 … 1.
     pub fn vorbereiten(pfad: &Path) -> Result<Vec<f32>, String> {
-        let bild = oeffnen_klein(pfad, 4 * GROESSE)?;
-        let rgb = bild.resize_exact(GROESSE, GROESSE, image::imageops::FilterType::Triangle).to_rgb8();
-        let n = (GROESSE * GROESSE) as usize;
-        let mut v = vec![0f32; 3 * n];
-        for (i, p) in rgb.pixels().enumerate() {
-            for k in 0..3 {
-                v[k * n + i] = p[k] as f32 / 127.5 - 1.0;
-            }
-        }
-        Ok(v)
+        vorbereiten(pfad).map(|v| v.0)
+    }
+
+    /// Merkmale beliebiger Beschreibungen (für Vorschläge und Inhaltssuche).
+    pub fn text_merkmale(
+        gewichte: &Path,
+        tokenizer: &Path,
+        konfiguration: &Path,
+        texte: &[String],
+    ) -> Result<TextMerkmale, String> {
+        let geraet = Device::Cpu;
+        let cfg: siglip::Config =
+            serde_json::from_str(&std::fs::read_to_string(konfiguration).map_err(fehler)?).map_err(fehler)?;
+        // SAFETY: die Datei wird während der Nutzung nicht verändert (eigener Modellordner).
+        let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[gewichte], DType::F32, &geraet) }.map_err(fehler)?;
+        let skala = vb.get(&[1], "logit_scale").and_then(|t| t.exp()?.to_vec1::<f32>()).map_err(fehler)?[0];
+        let versatz = vb.get(&[1], "logit_bias").and_then(|t| t.to_vec1::<f32>()).map_err(fehler)?[0];
+        let merkmale = Self::texte_berechnen(&cfg, &vb, tokenizer, &geraet, texte)?.to_vec2::<f32>().map_err(fehler)?;
+        Ok(TextMerkmale { merkmale, skala, versatz })
     }
 
     /// Anteile je Gruppe und Bildmerkmale (normiert, für Ähnlichkeit) für
@@ -261,6 +327,9 @@ pub fn oeffnen(pfad: &Path) -> Result<image::DynamicImage, String> {
 /// Wie `oeffnen`, aber höchstens `max` Pixel an der längeren Seite.
 pub fn oeffnen_klein(pfad: &Path, max: u32) -> Result<image::DynamicImage, String> {
     use image::ImageDecoder;
+    if kern::heic::ist_heic(pfad) {
+        return kern::heic::oeffnen(pfad, max);
+    }
     let mut leser = image::ImageReader::open(pfad).map_err(fehler)?.with_guessed_format().map_err(fehler)?;
     let mut grenzen = image::Limits::default();
     grenzen.max_alloc = Some(1024 * 1024 * 1024);

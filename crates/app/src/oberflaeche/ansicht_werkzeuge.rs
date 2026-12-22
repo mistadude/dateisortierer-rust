@@ -68,11 +68,6 @@ impl App {
         let (n, bytes) = a.umfang();
         ui.horizontal(|ui| {
             ui.heading("Ähnliche Fotos und Serienbilder");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Startseite").clicked() {
-                    aktion = Aktion::Startseite;
-                }
-            });
         });
         if a.gruppen.is_empty() {
             ui.label("Keine ähnlichen Fotos gefunden.");
@@ -84,15 +79,8 @@ impl App {
             if a.gruppen.len() == 1 { "Gruppe" } else { "Gruppen" }
         ));
         ui.horizontal(|ui| {
-            let knopf = egui::Button::new(
-                RichText::new(format!(
-                    "Ausgewählte in die Quarantäne … ({} Fotos, {})",
-                    format::zahl(n),
-                    format::groesse(bytes)
-                ))
-                .strong(),
-            );
-            if ui.add_enabled(n > 0, knopf).on_hover_text("Zeigt zuerst eine Vorschau.").clicked() {
+            let text = format!("Ausgewählte in die Quarantäne … ({} Fotos, {})", format::zahl(n), format::groesse(bytes));
+            if hauptknopf(ui, n > 0, &text).on_hover_text("Zeigt zuerst eine Vorschau.").clicked() {
                 aktion = Aktion::AehnlichPlanen;
             }
             if ui.button("Alle Gruppen").clicked() {
@@ -172,7 +160,7 @@ impl App {
                                 *behalten = i;
                             }
                             let status = if !*an {
-                                RichText::new("–").color(Color32::GRAY)
+                                RichText::new("–").color(hinweis())
                             } else if i == *behalten {
                                 RichText::new("behalten").color(gruen())
                             } else {
@@ -182,11 +170,11 @@ impl App {
                             ui.label(
                                 RichText::new(format!("{}×{} · {}", b.breite, b.hoehe, format::groesse(b.groesse)))
                                     .small()
-                                    .color(Color32::GRAY),
+                                    .color(hinweis()),
                             );
                             let name = b.pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             let kurz: String = name.chars().take(22).collect();
-                            ui.label(RichText::new(kurz).small().color(Color32::GRAY));
+                            ui.label(RichText::new(kurz).small().color(hinweis()));
                         });
                     }
                     if g.bilder.len() > 12 {
@@ -204,11 +192,6 @@ impl App {
         let Zustand::Standort(s) = &mut self.zustand else { return aktion };
         ui.horizontal(|ui| {
             ui.heading("Standort-Prüfung");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Startseite").clicked() {
-                    aktion = Aktion::Startseite;
-                }
-            });
         });
         if s.dateien.is_empty() {
             ui.label("Keine Fotos oder Videos mit genauem Aufnahmeort gefunden – hier ist nichts zu tun.");
@@ -221,18 +204,14 @@ impl App {
         ui.label(
             RichText::new("Die Originale bleiben unverändert. Für JPEG-Fotos kann das Programm Kopien ohne Standort zum Weitergeben erstellen (Datum, Kamera und Drehung bleiben erhalten).")
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
         );
         if s.dateien.is_empty() {
             return aktion;
         }
         let n = s.auswahl.iter().filter(|a| **a).count();
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    n > 0,
-                    egui::Button::new(RichText::new(format!("Kopien ohne Standort erstellen … ({n})")).strong()),
-                )
+            if hauptknopf(ui, n > 0, &format!("Kopien ohne Standort erstellen … ({n})"))
                 .on_hover_text("Du wählst einen Ordner für die Kopien.")
                 .clicked()
             {
@@ -267,7 +246,7 @@ impl App {
                         ui.label(
                             RichText::new(d.zeit.map(|z| z.format("%d.%m.%Y").to_string()).unwrap_or_default())
                                 .monospace()
-                                .color(Color32::GRAY),
+                                .color(hinweis()),
                         );
                         ui.label(d.pfad.display().to_string());
                     });
