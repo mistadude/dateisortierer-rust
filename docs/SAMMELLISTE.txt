@@ -4,6 +4,20 @@ Regel (Auftraggeber, 20.12.2026): Kleine Verbesserungen bekommen keine eigene
 Zwischenversion, sondern werden mit dem nächsten Meilenstein eingebaut.
 
 Offen
+- [Design] (Auftraggeber, 22.12.2026)
+  1. Lesbarkeit: Hinweistexte größer und dunkler.
+  2. Je Ansicht genau ein farbiger Hauptknopf; gesperrte Knöpfe klar
+     unterscheidbar.
+  3. Feste Navigationsleiste neben dem Programmnamen (Startseite, Verlauf,
+     Quarantäne, Einstellungen).
+  4. Startseite: drei große Karten (Duplikate, Sortieren, Themen) mit je
+     einem Satz; Ordner per Ziehen und Ablegen hinzufügen.
+  5. Duplikat-Ergebnis: Vorschaubilder; freiwerdender Platz groß oben.
+  6. Technisches (Laufwerkskennung, Hardlinks, gelesene Datenmenge) unter
+     "Details".
+  7. Themenwahl: Foto- und Dokument-Themen in getrennten Blöcken.
+  8. Inhaltsbreite auf etwa 900 Pixel begrenzen.
+  Vorgehen: zuerst 1-3; vor dem Programmieren auf Wunsch Entwurfsbild.
 - [später] Suche bei mehreren Millionen Dateien: Vergleichs-Kandidaten
   seitenweise aus der Datenbank lesen (Arbeitsspeicher, siehe MESSUNGEN).
 - [später] Sortier-Vorschau bei mehreren Millionen Dateien ordnerweise.
