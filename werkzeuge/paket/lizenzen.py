@@ -29,6 +29,17 @@ KI-Modelle (separater Ordner "modelle", eigene LIZENZEN.txt dort)
 -----------------------------------------------------------------
 - SigLIP 2 (google/siglip2-base-patch16-224): Apache-2.0
 - ocrs Texterkennung (robertknight/ocrs-models): MIT / Apache-2.0
+- Sprachmodelle legt der Nutzer selbst ab; es gilt deren Lizenz.
+
+Eingebaute C++-Bibliothek
+-------------------------
+llama.cpp und ggml (https://github.com/ggml-org/llama.cpp): MIT
+
+HEIC (iPhone-Fotos)
+-------------------
+Gelesen mit dem Baustein "heifer" (MIT / Apache-2.0). Das zugrunde
+liegende Verfahren HEVC ist patentbehaftet; vor einer gewerblichen
+Weitergabe des Programms sollte das geprüft werden.
 
 Programmbibliotheken
 --------------------

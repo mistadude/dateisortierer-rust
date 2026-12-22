@@ -498,3 +498,16 @@ Datenbank Schema 4: Tabelle ki_ergebnisse (Schlüssel: Name, Größe,
 - Datenbank Schema 5: Tabelle ki_beispiele (Bildmerkmal, Thema).
 - Oberfläche: Zustand KiRueckfrage mit Vorschaubildern (eigener
   Hintergrund-Thread lädt sie); Darstellung hell/dunkel (N20).
+
+NACHTRAG 0.9 (22.12.2026)
+-------------------------
+- kern/heic.rs: HEIC über "heifer" in eigenem Hilfsprozess (--heic-bild).
+  E2 gilt damit nur noch für RAW.
+- ki/sprache.rs: neu geschrieben (llama.cpp, Merkmal "sprachmodell", in
+  der App eingeschaltet); Modellwahl mit Selbsttest in eigenem Prozess
+  (--ki-selbsttest). Gesprächsvorlage: ChatML, Gemma 3, Gemma 4.
+- ki/vorschlaege.rs: Vorschläge und Inhaltssuche; Bildmerkmale werden in
+  der Datenbank zwischengespeichert (Schema 7, Tabelle ki_merkmale).
+  Das Text-Teil des Bildmodells wird je Lauf kurz geladen.
+- app/ansicht_vorschlaege.rs: eine Foto-Übersicht für alle Vorschläge und
+  Ereignisse.

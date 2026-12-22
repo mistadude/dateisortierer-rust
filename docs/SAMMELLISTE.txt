@@ -4,63 +4,6 @@ Regel (Auftraggeber, 20.12.2026): Kleine Verbesserungen bekommen keine eigene
 Zwischenversion, sondern werden mit dem nächsten Meilenstein eingebaut.
 
 Offen
-- [Design] (Auftraggeber, 22.12.2026)
-  1. Lesbarkeit: Hinweistexte größer und dunkler.
-  2. Je Ansicht genau ein farbiger Hauptknopf; gesperrte Knöpfe klar
-     unterscheidbar.
-  3. Feste Navigationsleiste neben dem Programmnamen (Startseite, Verlauf,
-     Quarantäne, Einstellungen).
-  4. Startseite: drei große Karten (Duplikate, Sortieren, Themen) mit je
-     einem Satz; Ordner per Ziehen und Ablegen hinzufügen.
-  5. Duplikat-Ergebnis: Vorschaubilder; freiwerdender Platz groß oben.
-  6. Technisches (Laufwerkskennung, Hardlinks, gelesene Datenmenge) unter
-     "Details".
-  7. Themenwahl: Foto- und Dokument-Themen in getrennten Blöcken.
-  8. Inhaltsbreite auf etwa 900 Pixel begrenzen.
-  Vorgehen: zuerst 1-3.
-  Entwurfsbild vom Auftraggeber am 22.12.2026 angenommen, so umsetzen:
-  - Kopfzeile: Name + Version links; rechts Startseite, Verlauf,
-    Quarantäne, Einstellungen; aktive Ansicht hellblau hinterlegt.
-  - Startseite: "1. Ordner auswählen" mit gestrichelter Ablagefläche und
-    Knopf "Ordner hinzufügen", darunter Ordnerliste mit "Entfernen".
-    "2. Was möchtest du tun?": Karten "Duplikate finden" (Hauptknopf,
-    blau), "Nach Datum sortieren", "Themen mit KI". Darunter Weitere
-    Werkzeuge und "Verschoben wird erst nach deiner Bestätigung."
-  - Duplikat-Ergebnis: oben Kasten mit freiwerdendem Platz (groß, grün) und
-    Hauptknopf "In Quarantäne verschieben"; Filterzeile; je Gruppe ein
-    Kasten mit Vorschaubildern, "Bleibt" (grün) / "Quarantäne" (orange);
-    "Details" eingeklappt am Ende.
-  - Themenwahl: zwei Kästen "Fotos" und "Dokumente"; "Eigenes Thema
-    hinzufügen"; Hauptknopf rechts unten.
-  - Im Entwurf nicht gezeigt, beim Umsetzen erhalten: Optionen auf der
-    Startseite (leere Dateien, Tiefenprüfung), Pfadeingabe, Reiter
-    Hardlinks/Probleme.
-- [KI-Vorschläge] (Auftraggeber, 22.12.2026) Ziel: Die KI macht dem
-  Anwender das Sortieren einfacher, ab dem ersten Einsatz, ohne Training.
-  Alles sind Vorschläge; verschoben wird erst nach Bestätigung.
-  1. HEIC (iPhone-Fotos) unterstützen: KI, Vorschaubilder, ähnliche Fotos.
-     Geprüft 22.12.2026: Rust-Baustein "heifer" (MIT/Apache) liest
-     erzeugte Testbilder unter Linux. Vorsorglich einbauen, auch ohne echte
-     iPhone-Fotos (Auftraggeber); in der Doku als ungeprüft kennzeichnen.
-     Im Hilfsprozess lesen. Offen: Windows-Bau, Kacheln/Hochformat,
-     Patentfrage (HEVC) bei öffentlicher Weitergabe.
-  2. Themen aus Fotos vorschlagen ("340 Fotos zeigen einen Hund").
-  3. Themen aus Dokumenten vorschlagen ("12 Dokumente zum Auto").
-  4. "Kann wahrscheinlich weg": verwackelte Bilder, Aufnahmen aus der
-     Hosentasche, alte Screenshots, weitergeleitete Grußbilder. Nur in die
-     Quarantäne, nur nach Bestätigung.
-  5. In Fotos nach Inhalt suchen ("Hund am Strand").
-  6. Wichtiges herausfischen (z. B. abfotografierter Kassenbon: "für
-     Garantie aufheben?").
-  7. Ereignisse nach Inhalt benennen: nur der Ordnername, z. B.
-     "2024-05-14 Geburtstag in Augsburg" statt "... Ereignis in Augsburg".
-     Vorschlag änderbar/ablehnbar; unsicher -> "Ereignis".
-  Für ALLE Vorschläge (1-7): Vor dem Übernehmen eine Foto-Übersicht zeigen
-  (alle betroffenen Fotos zum Blättern, nicht nur eine Auswahl; Foto groß
-  ansehen; einzelne abwählen), dann erst übernehmen oder anders wählen.
-  Voraussetzung für 3 und 6 (ggf. 2): Sprachmodell wieder einbauen, mit
-  Modellwahl und Selbsttest (Wunsch Auftraggeber; Code von 0.6 ist
-  veraltet und muss neu geschrieben werden).
 - [später] Suche bei mehreren Millionen Dateien: Vergleichs-Kandidaten
   seitenweise aus der Datenbank lesen (Arbeitsspeicher, siehe MESSUNGEN).
 - [später] Sortier-Vorschau bei mehreren Millionen Dateien ordnerweise.
@@ -73,11 +16,17 @@ Offen
   Testsatz abstimmen.
 - [KI, später] Texterkennung mit Umlauten (das OCR-Modell kennt nur A-Z);
   Vorschau für PDFs in der Rückfrage.
+- [KI] Schwellen der Vorschläge (Motive 50 %, unscharf < 25, Anlass ab
+  einem Drittel) mit echten Fotos abstimmen.
 - [später] Standort-Kopie auch für HEIC/PNG (bisher nur JPEG).
 - [später] Ähnliche Fotos: Schwellen (6 bzw. 16 Bit) mit dem Testsatz
   abstimmen.
 
 Erledigt
+- 0.9 (22.12.2026): Neues Design nach Entwurf (Punkte 1-8). KI-Vorschläge
+  1-7 mit Foto-Übersicht; HEIC im Hilfsprozess; Sprachmodell wieder
+  wählbar mit Selbsttest. Ungeprüft: HEIC mit echten iPhone-Fotos,
+  Vorschläge mit echten Fotos (Schwellen nur geschätzt).
 - 0.8 (Update + M7): Alltags-Themen und eigene Themen mit Themenauswahl;
   Reisen/Ereignisse über GPS und Zeit mit Offline-Ortsnamen; Zuhause/
   unterwegs; Ereignisse ohne GPS; Messenger-Bilder; eigene/fremde Kamera,

@@ -10,6 +10,7 @@ mod ansicht_ki;
 mod ansicht_quarantaene;
 mod ansicht_sortieren;
 mod ansicht_start;
+mod ansicht_vorschlaege;
 mod ansicht_vorschau;
 mod ansicht_werkzeuge;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod tests;
 
 use ansicht_ki::{NeuesThema, Vorschaubilder};
 use ansicht_vorschau::VorschauFilter;
+use ansicht_vorschlaege::VorschlagAnsicht;
 use ansicht_werkzeuge::{AehnlichAnsicht, StandortAnsicht};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -62,6 +64,54 @@ fn gruen() -> Color32 {
         Color32::from_rgb(0, 110, 0)
     }
 }
+/// Nebentext (dunkel genug zum Lesen).
+fn hinweis() -> Color32 {
+    if dunkel() {
+        Color32::from_rgb(180, 188, 200)
+    } else {
+        Color32::from_rgb(61, 70, 87)
+    }
+}
+/// Farbe des Hauptknopfs und der Auswahl.
+fn blau() -> Color32 {
+    Color32::from_rgb(27, 86, 196)
+}
+/// Der eine farbige Knopf je Ansicht; gesperrt ist er grau.
+fn hauptknopf(ui: &mut egui::Ui, aktiv: bool, text: &str) -> egui::Response {
+    let mut t = RichText::new(text).size(16.0).strong();
+    if aktiv {
+        t = t.color(Color32::WHITE);
+    }
+    let mut knopf = egui::Button::new(t).min_size(egui::vec2(200.0, 36.0));
+    if aktiv {
+        knopf = knopf.fill(blau());
+    }
+    ui.add_enabled(aktiv, knopf)
+}
+/// Schriftgrößen und Farben für beide Darstellungen.
+fn stil_setzen(ctx: &egui::Context) {
+    use egui::{FontId, TextStyle};
+    ctx.all_styles_mut(|s| {
+        for (art, groesse) in
+            [(TextStyle::Heading, 21.0), (TextStyle::Body, 15.0), (TextStyle::Button, 15.0), (TextStyle::Small, 13.5)]
+        {
+            s.text_styles.insert(art, FontId::proportional(groesse));
+        }
+        s.spacing.button_padding = egui::vec2(10.0, 4.0);
+    });
+    ctx.style_mut_of(egui::Theme::Light, |s| {
+        let v = &mut s.visuals;
+        v.panel_fill = Color32::from_rgb(244, 245, 247);
+        v.extreme_bg_color = Color32::WHITE;
+        v.faint_bg_color = Color32::from_rgb(232, 234, 239);
+        let text = Color32::from_rgb(28, 35, 48);
+        v.widgets.noninteractive.fg_stroke.color = text;
+        v.widgets.inactive.fg_stroke.color = text;
+        v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(217, 221, 228);
+        v.selection.bg_fill = Color32::from_rgb(227, 236, 251);
+        v.selection.stroke.color = Color32::from_rgb(18, 60, 140);
+    });
+}
 /// Hintergrund für Warn-Kästen.
 fn warn_flaeche() -> Color32 {
     if dunkel() {
@@ -79,6 +129,9 @@ fn info_flaeche() -> Color32 {
     }
 }
 
+/// Breite des Inhalts (Version 0.9).
+const INHALT_BREITE: f32 = 940.0;
+
 /// Nachrichten vom Hintergrund-Thread an die Oberfläche.
 enum Nachricht {
     Fortschritt(Fortschritt),
@@ -93,6 +146,8 @@ enum Nachricht {
     StandortFertig(Vec<kern::standort::StandortDatei>),
     /// Kopien ohne Standort erstellt: (Anzahl, Ordner, Fehler)
     KopienFertig(usize, PathBuf, Vec<Fehler>),
+    /// KI-Vorschläge bzw. Suchergebnis (0.9)
+    VorschlaegeFertig(Box<ki::vorschlaege::Vorschlaege>),
     Fehlschlag(Fehlschlag),
 }
 
@@ -142,6 +197,7 @@ enum Zurueck {
     Startseite,
     Ki,
     Aehnlich(Box<AehnlichAnsicht>),
+    Vorschlaege(Box<VorschlagAnsicht>),
 }
 
 enum Zustand {
@@ -153,6 +209,8 @@ enum Zustand {
     /// KI-Themen: Ordner und Modell wählen [F24, F30]
     Ki,
     KiAnalyse(Vorgang),
+    /// KI-Vorschläge und Fotosuche (0.9)
+    Vorschlaege(Box<VorschlagAnsicht>),
     /// Werkzeuge (ähnliche Fotos, Standort) im Hintergrund
     Werkzeug(Vorgang, &'static str),
     Aehnlich(Box<AehnlichAnsicht>),
@@ -164,6 +222,10 @@ enum Zustand {
         nr: usize,
         /// Name des aktuellen Vorschlags (bearbeitbar)
         name: String,
+        /// je Foto des Vorschlags: mitnehmen?
+        auswahl: Vec<bool>,
+        /// groß angezeigtes Foto
+        gross: Option<usize>,
     },
     KiRueckfrage {
         erg: Box<ki::KiErgebnis>,
@@ -205,19 +267,13 @@ enum Reiter {
     Probleme,
 }
 
-/// Eine Zeile der Duplikatliste (für flüssiges Scrollen bei sehr vielen Einträgen).
-#[derive(Clone, Copy)]
-enum Zeile {
-    Kopf(usize),
-    Datei(usize, usize),
-    Hardlink(usize, usize, usize),
-}
-
 struct Ansicht {
     ergebnis: Ergebnis,
     reiter: Reiter,
     filter: String,
-    zeilen: Vec<Zeile>,
+    /// Gruppen, die zum Filter passen
+    sichtbar: Vec<usize>,
+    seite: usize,
     /// je Gruppe: (bearbeiten?, Index des zu behaltenden Exemplars)
     auswahl: Vec<(bool, usize)>,
 }
@@ -225,31 +281,28 @@ struct Ansicht {
 impl Ansicht {
     fn new(ergebnis: Ergebnis, bevorzugt: &[PathBuf]) -> Self {
         let auswahl = ergebnis.gruppen.iter().map(|g| (true, aktionen::standard_behalten(g, bevorzugt))).collect();
-        let mut a = Ansicht { ergebnis, reiter: Reiter::Duplikate, filter: String::new(), zeilen: Vec::new(), auswahl };
+        let mut a = Ansicht { ergebnis, reiter: Reiter::Duplikate, filter: String::new(), sichtbar: Vec::new(), seite: 0, auswahl };
         a.zeilen_bauen();
         a
     }
 
     fn zeilen_bauen(&mut self) {
         let f = self.filter.to_lowercase();
-        self.zeilen.clear();
-        for (gi, g) in self.ergebnis.gruppen.iter().enumerate() {
-            if !f.is_empty()
-                && !g.exemplare.iter().any(|x| {
-                    x.datei.pfad.to_string_lossy().to_lowercase().contains(&f)
-                        || x.hardlinks.iter().any(|h| h.to_string_lossy().to_lowercase().contains(&f))
-                })
-            {
-                continue;
-            }
-            self.zeilen.push(Zeile::Kopf(gi));
-            for (xi, x) in g.exemplare.iter().enumerate() {
-                self.zeilen.push(Zeile::Datei(gi, xi));
-                for hi in 0..x.hardlinks.len() {
-                    self.zeilen.push(Zeile::Hardlink(gi, xi, hi));
-                }
-            }
-        }
+        self.sichtbar = self
+            .ergebnis
+            .gruppen
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| {
+                f.is_empty()
+                    || g.exemplare.iter().any(|x| {
+                        x.datei.pfad.to_string_lossy().to_lowercase().contains(&f)
+                            || x.hardlinks.iter().any(|h| h.to_string_lossy().to_lowercase().contains(&f))
+                    })
+            })
+            .map(|(i, _)| i)
+            .collect();
+        self.seite = 0;
     }
 
     /// Ausgewählte Gruppen als Auswahl für den Plan, plus Anzahl/Größe.
@@ -301,6 +354,14 @@ enum Aktion {
     KiZurVorschau,
     /// Reise/Ereignis: als Ordner anlegen (true) oder nicht
     KiEreignis(bool),
+    VorschlaegeZeigen,
+    VorschlaegeStarten,
+    VorschlaegeSuchen,
+    VorschlagUebernehmen,
+    /// nach dem Verschieben zu den übrigen Vorschlägen
+    VorschlaegeWeiter,
+    SprachmodellWaehlen(String),
+    ModellordnerOeffnen,
     AehnlichStarten,
     AehnlichPlanen,
     StandortStarten,
@@ -333,6 +394,8 @@ struct Einstellungen {
     ki_themen: ki::Katalog,
     /// Reisen und Ereignisse vorschlagen (0.8)
     ki_ereignisse: bool,
+    /// Gewähltes Sprachmodell (leer: keines) (0.9)
+    ki_sprachmodell: String,
     /// Darstellung: "hell", "dunkel" oder "system" [N20]
     darstellung: String,
     /// Schriftgröße/Zoom [N21], 1.0 = 100 %
@@ -353,6 +416,7 @@ impl Default for Einstellungen {
             bevorzugt: Vec::new(),
             ki_themen: ki::Katalog::standard(),
             ki_ereignisse: true,
+            ki_sprachmodell: String::new(),
             darstellung: "hell".into(),
             zoom: 1.0,
         }
@@ -387,6 +451,13 @@ pub struct App {
     ki_modelle: Vec<ki::modelle::Modell>,
     /// Vorschaubilder der Rückfrage
     vorschau: Vorschaubilder,
+    /// große Ansicht eines Fotos
+    grossbild: Vorschaubilder,
+    /// Übrige Vorschläge, während einer ausgeführt wird
+    vorschlag_rest: Option<Box<VorschlagAnsicht>>,
+    /// laufender Selbsttest eines Sprachmodells: (id, Ergebnis)
+    sprach_test: Option<(String, Receiver<Result<String, String>>)>,
+    sprach_ergebnis: Option<(bool, String)>,
     /// Eingabe für ein neues eigenes KI-Thema
     ki_neues_thema: NeuesThema,
     /// Standort-Liste, während Kopien erstellt werden
@@ -445,6 +516,10 @@ impl App {
             ki_ordner: Vec::new(),
             ki_modelle: Vec::new(),
             vorschau: Vorschaubilder::default(),
+            grossbild: Vorschaubilder::mit_groesse(1200, 6),
+            vorschlag_rest: None,
+            sprach_test: None,
+            sprach_ergebnis: None,
             ki_neues_thema: NeuesThema { foto: true, ..Default::default() },
             wartend_standort: None,
             vorschau_filter: VorschauFilter::default(),
@@ -490,7 +565,9 @@ impl App {
     fn ereignisse_oder_vorschau(&mut self, erg: Box<ki::KiErgebnis>, nr: usize) -> Zustand {
         if let Some(v) = erg.ereignisse.get(nr) {
             let name = v.ereignis.name.clone();
-            return Zustand::KiEreignisse { erg, nr, name };
+            let auswahl = vec![true; v.ereignis.dateien.len()];
+            self.vorschau.leeren();
+            return Zustand::KiEreignisse { erg, nr, name, auswahl, gross: None };
         }
         self.vorschau.leeren();
         let plan = ki::planen(&erg, self.einst.sort_aufnahmedatum);
@@ -534,6 +611,7 @@ impl App {
         e.ki_themen =
             lies("ki_themen").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(ki::Katalog::standard);
         e.ki_ereignisse = lies("ki_ereignisse").map(|t| t != "0").unwrap_or(true);
+        e.ki_sprachmodell = lies("ki_sprachmodell").unwrap_or_default();
         e.darstellung = lies("darstellung").unwrap_or_else(|| "hell".into());
         e.zoom = lies("schriftgroesse").and_then(|z| z.parse().ok()).unwrap_or(1.0f32).clamp(0.7, 2.5);
         self.einst = e;
@@ -575,6 +653,7 @@ impl App {
         if let Ok(t) = serde_json::to_string(&e.ki_themen) {
             let _ = db.einstellung_setzen("ki_themen", Some(&t));
         }
+        let _ = db.einstellung_setzen("ki_sprachmodell", Some(&e.ki_sprachmodell));
         let _ = db.einstellung_setzen("ki_ereignisse", Some(if e.ki_ereignisse { "1" } else { "0" }));
         let _ = db.einstellung_setzen("schriftgroesse", Some(&format!("{:.2}", e.zoom)));
     }
@@ -586,6 +665,7 @@ impl App {
 
     /// Darstellung anwenden [N20].
     fn darstellung_anwenden(&self, ctx: &egui::Context) {
+        stil_setzen(ctx);
         ctx.set_zoom_factor(self.einst.zoom);
         ctx.set_theme(match self.einst.darstellung.as_str() {
             "dunkel" => egui::ThemePreference::Dark,
@@ -766,6 +846,14 @@ impl App {
                     neu = Some(Zustand::Vorschau { plan: p, zurueck, bestaetigen: false })
                 }
                 Nachricht::KiAnalyseFertig(erg) => ki_fertig = Some(erg),
+                Nachricht::VorschlaegeFertig(erg) => {
+                    let mut a = self.vorschlag_rest.take().unwrap_or_default();
+                    // eine Suche wird gleich geöffnet
+                    a.offen = erg.liste.first().filter(|v| v.art == ki::vorschlaege::VorschlagArt::Suche).map(|_| 0);
+                    a.gross = None;
+                    a.ergebnis = Some(*erg);
+                    neu = Some(Zustand::Vorschlaege(a));
+                }
                 Nachricht::AehnlichFertig(q, g) => {
                     plattform::protokoll::info(&format!("Ähnliche Fotos: {} Gruppen", g.len()));
                     neu = Some(Zustand::Aehnlich(Box::new(AehnlichAnsicht::neu(q, g))))
@@ -930,11 +1018,22 @@ impl App {
                         Zurueck::Startseite => self.aktion_ausfuehren(Aktion::Startseite, ctx),
                         Zurueck::Ki => self.zustand = Zustand::Ki,
                         Zurueck::Aehnlich(a) => self.zustand = Zustand::Aehnlich(a),
+                        Zurueck::Vorschlaege(a) => self.zustand = Zustand::Vorschlaege(a),
                     }
                 }
             }
             Aktion::Ausfuehren => {
-                if let Zustand::Vorschau { plan, .. } = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
+                if let Zustand::Vorschau { plan, zurueck, .. } = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
+                    self.vorschlag_rest = None;
+                    if let Zurueck::Vorschlaege(mut a) = zurueck {
+                        // den übernommenen Vorschlag aus der Liste nehmen
+                        if let (Some(nr), Some(e)) = (a.offen.take(), a.ergebnis.as_mut()) {
+                            if nr < e.liste.len() {
+                                e.liste.remove(nr);
+                            }
+                        }
+                        self.vorschlag_rest = Some(a);
+                    }
                     if plan.art == LaufArt::Themen {
                         // Weggelassene merken: nicht erneut vorschlagen
                         let weg: Vec<PathBuf> = plan
@@ -1058,6 +1157,49 @@ impl App {
                 self.zustand = Zustand::Ki;
             }
             Aktion::KiStarten => self.ki_starten(ctx),
+            Aktion::VorschlaegeZeigen => {
+                if self.ki_ordner.is_empty() {
+                    self.ki_ordner = self.quellen.clone();
+                }
+                self.ki_modelle_laden();
+                self.vorschlag_rest = None;
+                self.zustand = Zustand::Vorschlaege(Box::default());
+            }
+            Aktion::VorschlaegeStarten => self.vorschlaege_starten(ctx, false),
+            Aktion::VorschlaegeSuchen => self.vorschlaege_starten(ctx, true),
+            Aktion::VorschlaegeWeiter => {
+                if let Some(a) = self.vorschlag_rest.take() {
+                    self.vorschau.leeren();
+                    self.zustand = Zustand::Vorschlaege(a);
+                }
+            }
+            Aktion::VorschlagUebernehmen => {
+                if let Zustand::Vorschlaege(a) = std::mem::replace(&mut self.zustand, Zustand::Bereit) {
+                    let v = a.offen.and_then(|n| a.ergebnis.as_ref()?.liste.get(n));
+                    let Some(v) = v else {
+                        self.zustand = Zustand::Vorschlaege(a);
+                        return;
+                    };
+                    let plan = if v.art == ki::vorschlaege::VorschlagArt::KannWeg {
+                        ki::vorschlaege::plan_quarantaene(v, &self.ki_ordner, &self.einst.quarantaene_ort)
+                    } else {
+                        ki::vorschlaege::plan_verschieben(v, self.einst.sort_aufnahmedatum)
+                    };
+                    self.zustand = Zustand::Vorschau {
+                        plan: Box::new(plan),
+                        zurueck: Zurueck::Vorschlaege(a),
+                        bestaetigen: false,
+                    };
+                }
+            }
+            Aktion::SprachmodellWaehlen(id) => self.sprachmodell_pruefen(ctx, id),
+            Aktion::ModellordnerOeffnen => {
+                if let Some(p) = ki::modelle::ordner() {
+                    let _ = plattform::protokoll::oeffnen(&p);
+                } else {
+                    self.meldung = Some(("Ordner „modelle“ neben dem Programm nicht gefunden.".into(), true));
+                }
+            }
             Aktion::AehnlichStarten => {
                 let Some(db) = self.datenbank.clone() else { return };
                 let quellen = self.quellen.clone();
@@ -1196,10 +1338,13 @@ impl App {
                 z => self.zustand = z,
             },
             Aktion::KiEreignis(ja) => {
-                if let Zustand::KiEreignisse { mut erg, nr, name } =
+                if let Zustand::KiEreignisse { mut erg, nr, name, auswahl, .. } =
                     std::mem::replace(&mut self.zustand, Zustand::Bereit)
                 {
                     if ja {
+                        // abgewählte Fotos gehören nicht zum Ereignis
+                        let mut an = auswahl.iter();
+                        erg.ereignisse[nr].ereignis.dateien.retain(|_| an.next().copied().unwrap_or(true));
                         erg.ereignisse[nr].angenommen = Some(name.trim().to_string());
                     }
                     self.zustand = self.ereignisse_oder_vorschau(erg, nr + 1);
@@ -1299,6 +1444,118 @@ impl App {
         }
     }
 
+    /// Vorschläge oder Fotosuche im Hintergrund.
+    fn vorschlaege_starten(&mut self, ctx: &egui::Context, suche: bool) {
+        let Some(db) = self.datenbank.clone() else { return };
+        let Zustand::Vorschlaege(a) = std::mem::replace(&mut self.zustand, Zustand::Bereit) else { return };
+        let frage = a.frage.clone();
+        self.vorschlag_rest = Some(a);
+        let sprachmodell = self.sprachmodell_dateien(&self.einst.ki_sprachmodell);
+        let opt = ki::vorschlaege::VorschlagOptionen {
+            ordner: self.ki_ordner.clone(),
+            datenbank: db,
+            modellordner: None,
+            ausschluss_ordner: self.einst.ausschluesse.clone(),
+            sprachmodell,
+        };
+        self.meldung = None;
+        self.vorschau.leeren();
+        let v = Self::hintergrund(ctx, move |abbruch, melde| {
+            let r = if suche {
+                ki::vorschlaege::suchen(&opt, &frage, abbruch, melde)
+            } else {
+                ki::vorschlaege::vorschlagen(&opt, abbruch, melde)
+            };
+            match r {
+                Ok(e) => Nachricht::VorschlaegeFertig(Box::new(e)),
+                Err(f) => Nachricht::Fehlschlag(f),
+            }
+        });
+        self.zustand = Zustand::Werkzeug(v, "Die KI schaut sich deine Dateien an …");
+    }
+
+    /// Modelldatei und mmproj-Datei eines gewählten Sprachmodells.
+    fn sprachmodell_dateien(&self, id: &str) -> Option<(PathBuf, Option<PathBuf>)> {
+        let m = ki::modelle::sprachmodelle(&self.ki_modelle).into_iter().find(|m| m.eintrag.id == id && m.vorhanden)?;
+        Some((m.datei("modell")?, m.datei("projektor")))
+    }
+
+    /// Sprachmodell wählen: erst nach bestandenem Selbsttest speichern.
+    fn sprachmodell_pruefen(&mut self, ctx: &egui::Context, id: String) {
+        self.sprach_ergebnis = None;
+        if id.is_empty() {
+            self.einst.ki_sprachmodell = id;
+            self.einstellungen_speichern();
+            return;
+        }
+        let Some((modell, projektor)) = self.sprachmodell_dateien(&id) else { return };
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _wach = plattform::wach::Wachhalter::neu("Dateisortierer prüft das Sprachmodell");
+            let _ = tx.send(ki::sprache::selbsttest(&modell, projektor.as_deref()));
+            ctx.request_repaint();
+        });
+        self.sprach_test = Some((id, rx));
+    }
+
+    fn sprachtest_abholen(&mut self) {
+        let Some((id, rx)) = &self.sprach_test else { return };
+        let r = match rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("Der Selbsttest wurde unerwartet beendet.".into()),
+        };
+        let id = id.clone();
+        self.sprach_test = None;
+        match r {
+            Ok(t) => {
+                self.einst.ki_sprachmodell = id;
+                self.einstellungen_speichern();
+                self.sprach_ergebnis = Some((true, t));
+            }
+            Err(t) => {
+                plattform::protokoll::fehler(&format!("Sprachmodell-Test: {t}"));
+                self.sprach_ergebnis = Some((false, format!("Nicht übernommen: {t}")));
+            }
+        }
+    }
+
+    /// Kopfleiste: Name, Version und Navigation.
+    fn kopfleiste(&mut self, ui: &mut egui::Ui) -> Aktion {
+        let mut aktion = Aktion::Nichts;
+        let beschaeftigt = matches!(
+            self.zustand,
+            Zustand::Sucht(_) | Zustand::Planen(_) | Zustand::KiAnalyse(_) | Zustand::Werkzeug(..) | Zustand::Fuehrt(..)
+        );
+        let hier = match &self.zustand {
+            Zustand::Verlauf { .. } => 1,
+            Zustand::Quarantaene { .. } => 2,
+            Zustand::Einstellungen { .. } => 3,
+            _ => 0,
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Dateisortierer").size(18.0).strong());
+            ui.label(RichText::new(env!("CARGO_PKG_VERSION")).small().color(hinweis()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(!beschaeftigt, |ui| {
+                    // von rechts nach links
+                    for (nr, text) in [(3, "Einstellungen"), (2, "Quarantäne"), (1, "Verlauf"), (0, "Startseite")] {
+                        if ui.selectable_label(hier == nr, text).clicked() {
+                            aktion = match nr {
+                                1 => Aktion::VerlaufZeigen,
+                                2 => Aktion::QuarantaeneZeigen,
+                                3 => Aktion::EinstellungenZeigen,
+                                _ => Aktion::Startseite,
+                            };
+                        }
+                    }
+                });
+            });
+        });
+        aktion
+    }
+
     // ------------------------------------------------------- Ansichten --
 }
 
@@ -1352,12 +1609,28 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.nachrichten_abholen();
 
-        egui::Panel::top("kopf").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Dateisortierer").size(20.0).strong());
-                ui.label(RichText::new(concat!("Version ", env!("CARGO_PKG_VERSION"))).color(Color32::GRAY));
-            });
-        });
+        self.sprachtest_abholen();
+        // Ordner mit der Maus hineinziehen (nur auf der Startseite)
+        if matches!(self.zustand, Zustand::Bereit) {
+            let gezogen: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| { let p = f.path(); (!p.as_os_str().is_empty()).then(|| p.to_path_buf()) }).collect());
+            for p in gezogen {
+                if p.is_dir() {
+                    self.quelle_hinzufuegen(p);
+                    self.meldung = None;
+                } else {
+                    self.meldung = Some(("Bitte Ordner hineinziehen, keine einzelnen Dateien.".into(), true));
+                }
+            }
+        }
+
+        let nav = egui::Panel::top("kopf")
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                let a = self.kopfleiste(ui);
+                ui.add_space(3.0);
+                a
+            })
+            .inner;
 
         egui::Panel::bottom("status").show(ui, |ui| match &self.meldung {
             Some((t, true)) => {
@@ -1367,16 +1640,32 @@ impl eframe::App for App {
                 ui.label(t);
             }
             None => {
-                ui.label(RichText::new("Bereit.").color(Color32::GRAY));
+                ui.label(RichText::new("Bereit.").color(hinweis()));
             }
         });
 
         let mut aktion = Aktion::Nichts;
         egui::CentralPanel::default().show(ui, |ui| {
+            // Inhalt höchstens etwa 900 Pixel breit, mittig
+            let mut rect = ui.available_rect_before_wrap();
+            let rand = ((rect.width() - INHALT_BREITE) / 2.0).max(0.0);
+            rect.min.x += rand;
+            rect.max.x -= rand;
+            let mut innen = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            let ui = &mut innen;
             // Zustand kurz herausnehmen, damit Ansichten auch `self` nutzen können
             let mut zustand = std::mem::replace(&mut self.zustand, Zustand::Bereit);
             aktion = match &mut zustand {
-                Zustand::Bereit => self.ansicht_bereit(ui, &ctx),
+                Zustand::Bereit => egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.ansicht_bereit(ui, &ctx))
+                    .inner,
+                Zustand::Vorschlaege(_) => {
+                    std::mem::swap(&mut self.zustand, &mut zustand);
+                    let a = self.ansicht_vorschlaege(ui);
+                    std::mem::swap(&mut self.zustand, &mut zustand);
+                    a
+                }
                 Zustand::Sucht(v) => {
                     Self::ansicht_vorgang(ui, v, "Durchsuchen läuft …", "Beim Durchsuchen wird nichts verändert.");
                     Aktion::Nichts
@@ -1386,7 +1675,7 @@ impl eframe::App for App {
                     Aktion::Nichts
                 }
                 Zustand::Ergebnis(a) => {
-                    let (ak, m) = Self::ansicht_ergebnis(a, ui);
+                    let (ak, m) = Self::ansicht_ergebnis(a, &mut self.vorschau, ui);
                     if m.is_some() {
                         self.meldung = m;
                     }
@@ -1459,7 +1748,9 @@ impl eframe::App for App {
                     );
                     Aktion::Nichts
                 }
-                Zustand::Bericht { bericht, art } => Self::ansicht_bericht(bericht, *art, ui),
+                Zustand::Bericht { bericht, art } => {
+                    Self::ansicht_bericht(bericht, *art, self.vorschlag_rest.is_some(), ui)
+                }
                 Zustand::Quarantaene { liste, loeschen } => Self::ansicht_quarantaene(liste, loeschen, ui, &ctx),
                 Zustand::Verlauf { liste } => Self::ansicht_verlauf(liste, ui),
                 Zustand::Einstellungen { umzug } => {
@@ -1474,6 +1765,9 @@ impl eframe::App for App {
                 self.zustand = zustand;
             }
         });
+        if !matches!(nav, Aktion::Nichts) {
+            aktion = nav;
+        }
         self.aktion_ausfuehren(aktion, &ctx);
 
         // Meldungen nach einem Absturz einmalig anzeigen [S8]

@@ -42,7 +42,7 @@ impl App {
             ui.end_row();
             ui.label("Nicht bearbeitet:");
             ui.label(RichText::new(format::zahl(plan.hinweise.len() as u64)).color(if plan.hinweise.is_empty() {
-                Color32::GRAY
+                hinweis()
             } else {
                 orange()
             }));
@@ -79,7 +79,7 @@ impl App {
                 LaufArt::Themen => "Themenordner",
                 _ => "Quarantäne-Ordner",
             };
-            ui.label(RichText::new(format!("{art}: {}", o.display())).small().color(Color32::GRAY));
+            ui.label(RichText::new(format!("{art}: {}", o.display())).small().color(hinweis()));
         }
         if plan.art == LaufArt::Quarantaene {
             let ort = match quarantaene_ort {
@@ -91,7 +91,7 @@ impl App {
                     "Quarantäne-Ort: {ort} – änderbar unter Einstellungen. Die Dateien werden nur verschoben, nicht gelöscht, und lassen sich jederzeit zurückholen."
                 ))
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
             );
         }
         if !plan.warnungen.is_empty() {
@@ -108,13 +108,13 @@ impl App {
                 Zurueck::Ergebnis(_) => "Zurück zur Auswahl",
                 Zurueck::Sortieren => "Zurück zu den Sortier-Einstellungen",
                 Zurueck::Ki => "Zurück",
+                Zurueck::Vorschlaege(_) => "Zurück zu den Vorschlägen",
                 _ => "Zurück",
             };
             if ui.button(zurueck_text).clicked() {
                 aktion = Aktion::Zurueck;
             }
-            let knopf = egui::Button::new(RichText::new(verb).strong());
-            if ui.add_enabled(!plan.aktionen.is_empty(), knopf).clicked() {
+            if hauptknopf(ui, !plan.aktionen.is_empty(), verb).clicked() {
                 *bestaetigen = true;
             }
         });
@@ -131,7 +131,7 @@ impl App {
             ui.label(
                 RichText::new("Die KI macht Vorschläge. Falsch eingeordnete Dateien mit „Weglassen“ aus der Liste nehmen – sie bleiben dann liegen.")
                     .small()
-                    .color(Color32::GRAY),
+                    .color(hinweis()),
             );
         }
         // Suche, Filter, Ansicht (0.8)
@@ -179,7 +179,7 @@ impl App {
                         format::zahl(filter.sichtbar.len() as u64),
                         format::zahl(plan.aktionen.len() as u64)
                     ))
-                    .color(Color32::GRAY),
+                    .color(hinweis()),
                 );
             }
         });
@@ -206,7 +206,7 @@ impl App {
                                     a.ziel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                                 );
                                 ui.label(
-                                    RichText::new(format!("von {}", a.quelle.display())).small().color(Color32::GRAY),
+                                    RichText::new(format!("von {}", a.quelle.display())).small().color(hinweis()),
                                 );
                             });
                         }
@@ -232,7 +232,7 @@ impl App {
                             }
                             ui.label(a.quelle.display().to_string());
                             ui.label(RichText::new("nach").strong());
-                            ui.label(RichText::new(a.ziel.display().to_string()).color(Color32::GRAY));
+                            ui.label(RichText::new(a.ziel.display().to_string()).color(hinweis()));
                         });
                     }
                 },
@@ -280,7 +280,7 @@ impl App {
         aktion
     }
 
-    pub(super) fn ansicht_bericht(b: &LaufBericht, art: LaufArt, ui: &mut egui::Ui) -> Aktion {
+    pub(super) fn ansicht_bericht(b: &LaufBericht, art: LaufArt, vorschlaege: bool, ui: &mut egui::Ui) -> Aktion {
         let mut aktion = Aktion::Nichts;
         let titel = match art {
             LaufArt::Quarantaene => "In die Quarantäne verschoben",
@@ -300,7 +300,7 @@ impl App {
             ui.end_row();
             ui.label("Fehler:");
             ui.label(RichText::new(format::zahl(b.fehler.len() as u64)).color(if b.fehler.is_empty() {
-                Color32::GRAY
+                hinweis()
             } else {
                 orange()
             }));
@@ -320,7 +320,7 @@ impl App {
             ui.end_row();
         });
         for z in &b.zielordner {
-            ui.label(RichText::new(z.display().to_string()).small().color(Color32::GRAY));
+            ui.label(RichText::new(z.display().to_string()).small().color(hinweis()));
         }
         if let Some(p) = &b.laufwerk_getrennt {
             ui.label(
@@ -339,10 +339,10 @@ impl App {
                 ui.label(RichText::new("Sollen die sortierten Dateien zusätzlich mit der KI nach Themen geordnet werden?").strong());
                 ui.label("Erkannt werden Screenshots, eigene Fotos, Rechnungen und Verträge (deutsch und englisch). Unklare Dateien bleiben, wo sie sind. Vor dem Verschieben gibt es eine Vorschau.");
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Ja, mit KI nach Themen sortieren …").strong()).clicked() {
+                    if hauptknopf(ui, true, "Ja, mit KI nach Themen sortieren …").clicked() {
                         aktion = Aktion::KiZeigen(Some(b.zielordner.clone()));
                     }
-                    ui.label(RichText::new("Sonst einfach mit den Knöpfen unten weitermachen.").small().color(Color32::GRAY));
+                    ui.label(RichText::new("Sonst einfach mit den Knöpfen unten weitermachen.").small().color(hinweis()));
                 });
             });
             ui.add_space(8.0);
@@ -361,11 +361,11 @@ impl App {
             if ui.button("Quarantäne verwalten …").clicked() {
                 aktion = Aktion::QuarantaeneZeigen;
             }
-            if ui.button("Erneut suchen").clicked() {
-                aktion = Aktion::NeueSuche;
+            if vorschlaege && ui.button("Zurück zu den Vorschlägen").clicked() {
+                aktion = Aktion::VorschlaegeWeiter;
             }
-            if ui.button("Startseite").clicked() {
-                aktion = Aktion::Startseite;
+            if !vorschlaege && ui.button("Erneut suchen").clicked() {
+                aktion = Aktion::NeueSuche;
             }
         });
         ui.separator();

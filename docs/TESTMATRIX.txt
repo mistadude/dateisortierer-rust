@@ -58,6 +58,12 @@ D9 Dauer für den Testsatz                            ______ Minuten
 D10 Ohne Modellordner: Hinweis, Rest funktioniert    [    ]
 D11 Laptop mit 8 GB: kein Speicherproblem            [    ]
 
+D12 HEIC-Fotos vom iPhone: Vorschaubild, richtig gedreht [    ]
+D13 Vorschläge: Fotos passen zum genannten Motiv       [    ]
+D14 "Kann weg": keine guten Fotos darunter             [    ]
+D15 Fotosuche findet, was man erwartet                 [    ]
+D16 Sprachmodell: Selbsttest, Themen der Dokumente     [    ]
+
 E. WERKZEUGE
 E1 Ähnliche Fotos: WhatsApp-Kopie neben Original     [    ]
 E2 Serienbilder: schärfstes vorgeschlagen            [    ]

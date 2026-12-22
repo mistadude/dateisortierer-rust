@@ -65,11 +65,15 @@ fn ist_bild(p: &Path) -> bool {
 
 /// dHash, Schärfe, Breite, Höhe eines Bildes.
 pub fn fingerabdruck(pfad: &Path) -> Option<(u64, f64, u32, u32)> {
-    let mut leser = image::ImageReader::open(pfad).ok()?.with_guessed_format().ok()?;
-    let mut grenzen = image::Limits::default();
-    grenzen.max_alloc = Some(1024 * 1024 * 1024);
-    leser.limits(grenzen);
-    let bild = leser.decode().ok()?;
+    let bild = if crate::heic::ist_heic(pfad) {
+        crate::heic::oeffnen(pfad, u32::MAX).ok()?
+    } else {
+        let mut leser = image::ImageReader::open(pfad).ok()?.with_guessed_format().ok()?;
+        let mut grenzen = image::Limits::default();
+        grenzen.max_alloc = Some(1024 * 1024 * 1024);
+        leser.limits(grenzen);
+        leser.decode().ok()?
+    };
     let (breite, hoehe) = (bild.width(), bild.height());
     let klein = bild.thumbnail(512, 512).to_luma8();
     // dHash: 9×8, jedes Pixel mit dem rechten Nachbarn vergleichen

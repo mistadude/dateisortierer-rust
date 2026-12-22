@@ -17,6 +17,7 @@ serde_json = "1"
 kamadak-exif = "0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 lofty = "0.26"
+heifer = { version = "=1.9.0", default-features = false, features = ["heic"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
 
 [dev-dependencies]

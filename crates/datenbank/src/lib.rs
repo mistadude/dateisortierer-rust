@@ -13,7 +13,7 @@ pub use rusqlite;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Aktuelle Schema-Version. Bei Änderungen erhöhen und Migration ergänzen.
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 
 /// Ein gespeichertes KI-Ergebnis [F26].
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +171,24 @@ impl Datenbank {
                 COMMIT;",
             )?;
         }
+        if version < 7 {
+            // Bildmerkmale der KI (für Vorschläge und Inhaltssuche, 0.9)
+            self.verbindung.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS ki_merkmale (
+                    name       BLOB    NOT NULL,
+                    groesse    INTEGER NOT NULL,
+                    mtime_ns   INTEGER NOT NULL,
+                    merkmal    BLOB    NOT NULL,
+                    schaerfe   REAL    NOT NULL,
+                    helligkeit REAL    NOT NULL,
+                    streuung   REAL    NOT NULL,
+                    PRIMARY KEY (name, groesse, mtime_ns)
+                );
+                PRAGMA user_version = 7;
+                COMMIT;",
+            )?;
+        }
         Ok(())
     }
 
@@ -221,6 +239,46 @@ impl Datenbank {
             "INSERT OR REPLACE INTO bildmerkmale (name, groesse, mtime_ns, dhash, schaerfe, breite, hoehe)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![name, groesse as i64, mtime_ns, m.0 as i64, m.1, m.2 as i64, m.3 as i64],
+        )?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------- KI-Merkmale (0.9) --
+
+    /// Gespeichertes Bildmerkmal: (Merkmal, [Schärfe, Helligkeit, Streuung]).
+    pub fn ki_merkmal(
+        &self,
+        name: &[u8],
+        groesse: u64,
+        mtime_ns: i64,
+    ) -> rusqlite::Result<Option<(Vec<f32>, [f32; 3])>> {
+        self.verbindung
+            .query_row(
+                "SELECT merkmal, schaerfe, helligkeit, streuung FROM ki_merkmale
+                 WHERE name = ?1 AND groesse = ?2 AND mtime_ns = ?3",
+                params![name, groesse as i64, mtime_ns],
+                |r| {
+                    let b: Vec<u8> = r.get(0)?;
+                    let m = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                    Ok((m, [r.get::<_, f64>(1)? as f32, r.get::<_, f64>(2)? as f32, r.get::<_, f64>(3)? as f32]))
+                },
+            )
+            .optional()
+    }
+
+    pub fn ki_merkmal_speichern(
+        &self,
+        name: &[u8],
+        groesse: u64,
+        mtime_ns: i64,
+        merkmal: &[f32],
+        werte: [f32; 3],
+    ) -> rusqlite::Result<()> {
+        let b: Vec<u8> = merkmal.iter().flat_map(|x| x.to_le_bytes()).collect();
+        self.verbindung.execute(
+            "INSERT OR REPLACE INTO ki_merkmale (name, groesse, mtime_ns, merkmal, schaerfe, helligkeit, streuung)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![name, groesse as i64, mtime_ns, b, werte[0], werte[1], werte[2]],
         )?;
         Ok(())
     }

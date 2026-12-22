@@ -107,70 +107,61 @@ impl App {
             });
             ui.add_space(6.0);
         }
-        ui.horizontal(|ui| {
-            ui.heading("1. Ordner auswählen");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Einstellungen …").clicked() {
-                    aktion = Aktion::EinstellungenZeigen;
+        ui.heading("1. Ordner auswählen");
+        ui.add_space(4.0);
+        let flaeche = egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(14.0).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Ordner hinzufügen …").clicked() {
+                    if let Some(liste) = rfd::FileDialog::new().set_title("Ordner wählen").pick_folders() {
+                        liste.into_iter().for_each(|p| self.quelle_hinzufuegen(p));
+                    }
                 }
-                if ui.button("Verlauf …").clicked() {
-                    aktion = Aktion::VerlaufZeigen;
-                }
-                if ui.button("Quarantäne verwalten …").clicked() {
-                    aktion = Aktion::QuarantaeneZeigen;
+                ui.label(RichText::new("oder Ordner bzw. ganze Laufwerke hierher ziehen").color(hinweis()));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Pfad:");
+                let te = ui.add(
+                    egui::TextEdit::singleline(&mut self.eingabe)
+                        .desired_width(380.0)
+                        .hint_text("z. B. D:\\Fotos oder /media/usb"),
+                );
+                let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.button("Hinzufügen").clicked() || enter) && !self.eingabe.trim().is_empty() {
+                    let p = PathBuf::from(self.eingabe.trim());
+                    if p.is_dir() {
+                        self.quelle_hinzufuegen(p);
+                        self.eingabe.clear();
+                        self.meldung = None;
+                    } else {
+                        self.meldung = Some((format!("Ordner nicht gefunden: {}", p.display()), true));
+                    }
                 }
             });
         });
-        ui.label(
-            "Wähle einen oder mehrere Ordner (auch ganze Laufwerke), die nach Duplikaten durchsucht werden sollen.",
-        );
+        // gestrichelter Rahmen: Ablagefläche
+        let r = flaeche.response.rect;
+        let zieht = ui.input(|i| !i.raw.hovered_files.is_empty());
+        let strich = egui::Stroke::new(if zieht { 3.0 } else { 1.5 }, if zieht { blau() } else { hinweis() });
+        let ecken = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        ui.painter().extend(egui::Shape::dashed_line(&ecken, strich, 6.0, 4.0));
         ui.add_space(6.0);
 
-        ui.horizontal(|ui| {
-            if ui.button("Ordner hinzufügen …").clicked() {
-                if let Some(liste) = rfd::FileDialog::new().set_title("Ordner zum Durchsuchen wählen").pick_folders() {
-                    liste.into_iter().for_each(|p| self.quelle_hinzufuegen(p));
-                }
-            }
-            ui.label("oder Pfad eingeben:");
-            let te = ui.add(
-                egui::TextEdit::singleline(&mut self.eingabe)
-                    .desired_width(380.0)
-                    .hint_text("z. B. D:\\Fotos oder /media/usb"),
-            );
-            let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Hinzufügen").clicked() || enter) && !self.eingabe.trim().is_empty() {
-                let p = PathBuf::from(self.eingabe.trim());
-                if p.is_dir() {
-                    self.quelle_hinzufuegen(p);
-                    self.eingabe.clear();
-                    self.meldung = None;
-                } else {
-                    self.meldung = Some((format!("Ordner nicht gefunden: {}", p.display()), true));
-                }
-            }
-        });
-
-        ui.add_space(8.0);
         let mut entfernen = None;
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            if self.quellen.is_empty() {
-                ui.label(RichText::new("Noch kein Ordner ausgewählt.").italics().color(Color32::GRAY));
-            }
-            for (i, q) in self.quellen.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    if ui.small_button("Entfernen").on_hover_text("Aus der Liste entfernen").clicked() {
-                        entfernen = Some(i);
-                    }
-                    ui.label(q.display().to_string());
-                });
-            }
-        });
+        if self.quellen.is_empty() {
+            ui.label(RichText::new("Noch kein Ordner ausgewählt.").italics().color(hinweis()));
+        }
+        for (i, q) in self.quellen.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.small_button("Entfernen").on_hover_text("Aus der Liste entfernen").clicked() {
+                    entfernen = Some(i);
+                }
+                ui.label(q.display().to_string());
+            });
+        }
         if let Some(i) = entfernen {
             self.quellen.remove(i);
         }
-
         if !self.einst.ausschluesse.is_empty() {
             ui.label(
                 RichText::new(format!(
@@ -178,49 +169,58 @@ impl App {
                     self.einst.ausschluesse.len()
                 ))
                 .small()
-                .color(Color32::GRAY),
+                .color(hinweis()),
             );
         }
-        ui.add_space(8.0);
-        ui.checkbox(&mut self.leere_einbeziehen, "Leere Dateien (0 Byte) ebenfalls als Duplikate zählen");
-        ui.checkbox(&mut self.tiefenpruefung, "Tiefenprüfung: alle Dateien neu lesen (langsamer)").on_hover_text(
-            "Normalerweise werden unveränderte Dateien aus früheren Suchen nicht erneut gelesen. Die Tiefenprüfung liest trotzdem alles neu – sinnvoll, wenn ein Programm Dateien verändert, ohne das Änderungsdatum anzupassen.",
-        );
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
-        ui.heading("2. Durchsuchen");
-        ui.label("System-, Programm- und Papierkorbordner werden automatisch übersprungen. Beim Suchen werden keine Dateien verändert.");
-        ui.add_space(6.0);
+        ui.heading("2. Was möchtest du tun?");
+        ui.add_space(4.0);
         let bereit = !self.quellen.is_empty() && self.datenbank.is_some();
-        ui.horizontal(|ui| {
-            let knopf =
-                egui::Button::new(RichText::new("Duplikate suchen").size(16.0)).min_size(egui::vec2(200.0, 34.0));
-            if ui.add_enabled(bereit, knopf).clicked() {
-                let tiefen = self.tiefenpruefung;
-                self.suche_starten(ctx, tiefen);
-            }
-            let knopf =
-                egui::Button::new(RichText::new("Dateien sortieren …").size(16.0)).min_size(egui::vec2(200.0, 34.0));
-            if ui
-                .add_enabled(bereit, knopf)
-                .on_hover_text("Nach Typ und Datum sortieren, z. B. Sortiert\\Fotos\\2024\\03. Empfohlen: vorher Duplikate entfernen.")
-                .clicked()
-            {
-                aktion = Aktion::SortierenZeigen;
-            }
-            let knopf =
-                egui::Button::new(RichText::new("Themen mit KI …").size(16.0)).min_size(egui::vec2(160.0, 34.0));
-            if ui
-                .add_enabled(bereit, knopf)
-                .on_hover_text("Screenshots, eigene Fotos, Rechnungen und Verträge erkennen – am besten nach dem Sortieren.")
-                .clicked()
-            {
-                aktion = Aktion::KiZeigen(None);
-            }
+        let karte = |ui: &mut egui::Ui, titel: &str, satz: &str, knoepfe: &mut dyn FnMut(&mut egui::Ui)| {
+            egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color).inner_margin(12.0).show(ui, |ui| {
+              ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(150.0);
+                ui.label(RichText::new(titel).size(17.0).strong());
+                ui.label(RichText::new(satz).color(hinweis()));
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| knoepfe(ui));
+              });
+            });
+        };
+        let mut suchen = false;
+        let mut sortieren = false;
+        let mut themen = false;
+        let mut vorschlaege = false;
+        ui.columns(3, |s| {
+            karte(&mut s[0], "Duplikate finden", "Sucht Dateien mit genau gleichem Inhalt.", &mut |ui| {
+                suchen |= hauptknopf(ui, bereit, "Duplikate suchen").clicked();
+            });
+            karte(&mut s[1], "Nach Datum sortieren", "Ordnet nach Art und Datum, z. B. Fotos\\2024\\03.", &mut |ui| {
+                sortieren |= ui.add_enabled(bereit, egui::Button::new("Sortieren …")).clicked();
+            });
+            karte(&mut s[2], "Themen mit KI", "Erkennt Inhalte und macht Vorschläge, ganz ohne Internet.", &mut |ui| {
+                themen |= ui.add_enabled(bereit, egui::Button::new("Themen wählen …")).clicked();
+                vorschlaege |= ui.add_enabled(bereit, egui::Button::new("Vorschläge und Suche …")).clicked();
+            });
         });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Weitere Werkzeuge:").color(Color32::GRAY));
+        if suchen {
+            let tiefen = self.tiefenpruefung;
+            self.suche_starten(ctx, tiefen);
+        }
+        if sortieren {
+            aktion = Aktion::SortierenZeigen;
+        }
+        if themen {
+            aktion = Aktion::KiZeigen(None);
+        }
+        if vorschlaege {
+            aktion = Aktion::VorschlaegeZeigen;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Weitere Werkzeuge:").color(hinweis()));
             if ui
                 .add_enabled(bereit, egui::Button::new("Ähnliche Fotos und Serienbilder …"))
                 .on_hover_text("Findet verkleinerte Kopien (z. B. per WhatsApp) und Serienbilder und schlägt vor, welches Bild bleibt.")
@@ -236,6 +236,17 @@ impl App {
                 aktion = Aktion::StandortStarten;
             }
         });
+        ui.collapsing("Optionen für die Duplikatsuche", |ui| {
+            ui.checkbox(&mut self.leere_einbeziehen, "Leere Dateien (0 Byte) ebenfalls als Duplikate zählen");
+            ui.checkbox(&mut self.tiefenpruefung, "Tiefenprüfung: alle Dateien neu lesen (langsamer)").on_hover_text(
+                "Normalerweise werden unveränderte Dateien aus früheren Suchen nicht erneut gelesen. Die Tiefenprüfung liest trotzdem alles neu – sinnvoll, wenn ein Programm Dateien verändert, ohne das Änderungsdatum anzupassen.",
+            );
+        });
+        ui.label(
+            RichText::new("Verschoben wird erst nach deiner Bestätigung. System-, Programm- und Papierkorbordner werden übersprungen.")
+                .small()
+                .color(hinweis()),
+        );
         if !matches!(q_aktion, Aktion::Nichts) {
             return q_aktion;
         }
@@ -282,7 +293,7 @@ impl App {
                 }
                 if let Some(p) = &f.aktuell {
                     ui.add(
-                        egui::Label::new(RichText::new(p.display().to_string()).small().color(Color32::GRAY))
+                        egui::Label::new(RichText::new(p.display().to_string()).small().color(hinweis()))
                             .truncate(),
                     );
                 }
@@ -293,7 +304,7 @@ impl App {
         if ui.add_enabled(!schon, egui::Button::new("Abbrechen")).clicked() {
             v.abbruch.store(true, Ordering::Relaxed);
         }
-        ui.label(RichText::new(abbrechen_text).small().color(Color32::GRAY));
+        ui.label(RichText::new(abbrechen_text).small().color(hinweis()));
         if schon {
             ui.label("Wird abgebrochen …");
         }

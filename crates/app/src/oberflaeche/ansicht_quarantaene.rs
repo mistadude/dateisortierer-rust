@@ -13,9 +13,6 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("Quarantäne");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Startseite").clicked() {
-                    aktion = Aktion::Startseite;
-                }
                 if ui
                     .button("Weiteren Ordner durchsuchen …")
                     .on_hover_text("z. B. eine externe Festplatte, auf der eine Quarantäne liegt")
@@ -28,7 +25,7 @@ impl App {
         ui.label("Aussortierte Duplikate. Jede Quarantäne führt ein eigenes Protokoll auf der Festplatte – Zurückholen funktioniert deshalb auch an einem anderen Computer.");
         ui.separator();
         if liste.is_empty() {
-            ui.label(RichText::new("Keine Quarantäne gefunden (gesucht in den gewählten Ordnern, bekannten Orten und auf allen angeschlossenen Laufwerken).").italics().color(Color32::GRAY));
+            ui.label(RichText::new("Keine Quarantäne gefunden (gesucht in den gewählten Ordnern, bekannten Orten und auf allen angeschlossenen Laufwerken).").italics().color(hinweis()));
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (i, q) in liste.iter().enumerate() {
@@ -43,7 +40,7 @@ impl App {
                         ))
                         .strong(),
                     );
-                    ui.label(RichText::new(q.pfad.display().to_string()).small().color(Color32::GRAY));
+                    ui.label(RichText::new(q.pfad.display().to_string()).small().color(hinweis()));
                     ui.horizontal(|ui| {
                         if ui.button("Zurückholen …").clicked() {
                             aktion = Aktion::Zurueckholen(vec![q.pfad.clone()]);
@@ -99,18 +96,13 @@ impl App {
         let mut aktion = Aktion::Nichts;
         ui.horizontal(|ui| {
             ui.heading("Verlauf: Sortierungen");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Startseite").clicked() {
-                    aktion = Aktion::Startseite;
-                }
-            });
         });
         ui.label(
             "Frühere Sortierungen können hier rückgängig gemacht werden (Quarantäne: über „Quarantäne verwalten“).",
         );
         ui.separator();
         if liste.is_empty() {
-            ui.label(RichText::new("Noch keine Sortierung.").italics().color(Color32::GRAY));
+            ui.label(RichText::new("Noch keine Sortierung.").italics().color(hinweis()));
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (l, zeit) in liste {

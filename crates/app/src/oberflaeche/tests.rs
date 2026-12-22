@@ -70,12 +70,16 @@ fn oberflaeche_ablauf() {
     // Suche
     h.get_by_label("Duplikate suchen").click();
     warten_bis(&mut h, "Ergebnis");
-    h.get_by_label_contains("eins.txt");
+    // Gruppe mit beiden Exemplaren, eines bleibt
+    assert!(h.query_all_by_label_contains("eins.txt").next().is_some());
+    h.get_by_label("Bleibt");
+    h.get_by_label_contains("werden frei");
+    h.get_by_label("In Quarantäne verschieben …");
 
     // Einstellungen: Darstellung dunkel, Schriftgröße
     h.state_mut().zustand = super::Zustand::Bereit;
     h.run_steps(2);
-    h.get_by_label("Einstellungen …").click();
+    h.get_by_label("Einstellungen").click();
     h.run_steps(3);
     h.get_by_label_contains("Darstellung");
     h.get_by_label("Dunkel").click();
@@ -93,7 +97,7 @@ fn oberflaeche_ablauf() {
     h.run_steps(2);
 
     // Quarantäne-Erinnerung in heller Darstellung
-    h.get_by_label("Einstellungen …").click();
+    h.get_by_label("Einstellungen").click();
     h.run_steps(3);
     h.get_by_label("Hell").click();
     h.run_steps(3);
@@ -105,7 +109,7 @@ fn oberflaeche_ablauf() {
     h.get_by_label_contains("kannst du sie leeren");
 
     // Sortieren: Vorschau mit Suche und Ordneransicht
-    h.get_by_label("Dateien sortieren …").click();
+    h.get_by_label("Sortieren …").click();
     h.run_steps(3);
     h.get_by_label_contains("Musik nach Interpret und Album");
     h.get_by_label("Vorschau erstellen").click();
@@ -113,6 +117,34 @@ fn oberflaeche_ablauf() {
     h.get_by_label("Ordner").click();
     h.run_steps(3);
     h.get_by_label_contains("Dateien,");
+
+    // KI-Vorschläge (0.9): Ansicht, Suche nach Vorschlägen, Fotoübersicht
+    for i in 0..3 {
+        std::fs::write(
+            quelle.join(format!("werkstatt_{i}.txt")),
+            format!("Rechnung {i} der Werkstatt: Reifen und Hauptuntersuchung für Ihr Fahrzeug."),
+        )
+        .unwrap();
+    }
+    h.state_mut().zustand = super::Zustand::Bereit;
+    h.run_steps(2);
+    h.get_by_label("Vorschläge und Suche …").click();
+    h.run_steps(3);
+    h.get_by_label("Vorschläge suchen").click();
+    warten_bis(&mut h, "3 Dokumente zum Thema Auto");
+    h.get_by_label("Alle 3 ansehen …").click();
+    h.run_steps(3);
+    h.get_by_label("Keine").click();
+    h.run_steps(2);
+    h.get_by_label("0 übernehmen …");
+    h.get_by_label("Alle auswählen").click();
+    h.run_steps(2);
+    h.get_by_label("3 übernehmen …").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Trockenlauf");
+    h.get_by_label("Zurück zu den Vorschlägen").click();
+    h.run_steps(3);
+    h.get_by_label("3 übernehmen …");
 
     // Protokoll wurde geschrieben
     assert!(daten.join("protokoll.txt").exists() || plattform::protokoll::datei().is_some_and(|p| p.exists()));

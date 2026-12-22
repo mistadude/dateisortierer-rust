@@ -154,3 +154,10 @@ Entscheidung Auftraggeber 21.12.2026: Qwen wird nicht mehr genutzt.
   Metadaten bzw. einen 64-Bit-Bild-Fingerabdruck (schnell, auch ohne
   Modellordner verfügbar).
 - A4 geschlossen: zwei Laufzeiten (Candle, rten), beide reines Rust.
+
+NACHTRAG 0.9 (22.12.2026)
+-------------------------
+Sprachmodell wieder wählbar (eigene GGUF-Dateien). Verwendet nur für
+Dokument-Themen und die Frage "aufheben?"; Fotos bewertet das Bildmodell.
+Im Bau auf GitHub wird Qwen3.5 0.8B als Funktionsprobe benutzt. Die Güte
+der Antworten ist nicht gemessen.
