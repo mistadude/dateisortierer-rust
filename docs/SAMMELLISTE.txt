@@ -39,7 +39,11 @@ Offen
   Anwender das Sortieren einfacher, ab dem ersten Einsatz, ohne Training.
   Alles sind Vorschläge; verschoben wird erst nach Bestätigung.
   1. HEIC (iPhone-Fotos) unterstützen: KI, Vorschaubilder, ähnliche Fotos.
-     Vorher prüfen: Lizenz/Patente, eine einzige ausführbare Datei.
+     Geprüft 22.12.2026: Rust-Baustein "heifer" (MIT/Apache) liest
+     erzeugte Testbilder unter Linux. Vorsorglich einbauen, auch ohne echte
+     iPhone-Fotos (Auftraggeber); in der Doku als ungeprüft kennzeichnen.
+     Im Hilfsprozess lesen. Offen: Windows-Bau, Kacheln/Hochformat,
+     Patentfrage (HEVC) bei öffentlicher Weitergabe.
   2. Themen aus Fotos vorschlagen ("340 Fotos zeigen einen Hund").
   3. Themen aus Dokumenten vorschlagen ("12 Dokumente zum Auto").
   4. "Kann wahrscheinlich weg": verwackelte Bilder, Aufnahmen aus der
