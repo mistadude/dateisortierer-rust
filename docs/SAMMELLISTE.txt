@@ -48,6 +48,12 @@ Offen
   5. In Fotos nach Inhalt suchen ("Hund am Strand").
   6. Wichtiges herausfischen (z. B. abfotografierter Kassenbon: "für
      Garantie aufheben?").
+  7. Ereignisse nach Inhalt benennen: nur der Ordnername, z. B.
+     "2024-05-14 Geburtstag in Augsburg" statt "... Ereignis in Augsburg".
+     Vorschlag änderbar/ablehnbar; unsicher -> "Ereignis".
+  Für ALLE Vorschläge (1-7): Vor dem Übernehmen eine Foto-Übersicht zeigen
+  (alle betroffenen Fotos zum Blättern, nicht nur eine Auswahl; Foto groß
+  ansehen; einzelne abwählen), dann erst übernehmen oder anders wählen.
   Voraussetzung für 3 und 6 (ggf. 2): Sprachmodell wieder einbauen, mit
   Modellwahl und Selbsttest (Wunsch Auftraggeber; Code von 0.6 ist
   veraltet und muss neu geschrieben werden).
