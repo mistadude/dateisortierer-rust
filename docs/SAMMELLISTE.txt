@@ -5,27 +5,24 @@ Zwischenversion, sondern werden mit dem nächsten Meilenstein eingebaut.
 
 Offen
 Rückmeldung aus fünf Rollen (25.12.2026), alle Punkte vom Auftraggeber
-angenommen. Aufteilung ist ein Vorschlag, Reihenfolge noch offen:
-
-0.9.1 – Sicherheit (vorgeschlagen: vorgezogen)
-- [R1] System- und Programmordner sowie AppData beim Sortieren sperren,
-  ebenso bei der KI. Ursache: kern/sortieren.rs und ki/vorschlaege.rs
-  nutzen nur standard_ausschluss_namen, nicht standard_ausschluss_ordner
-  (nur die Suche in scan.rs tut das). AppData fehlt auch dort. Auch
-  aehnlich.rs, standort.rs und ki/analyse.rs prüfen. Mit Testfall.
-- [R10] Auf GitHub wieder alle Tests laufen lassen, nicht nur neu09.
-- [R12] Neuer Release mit Windows-Datei (in 0.9 fehlt sie). KI-Modelle nur
-  noch bei Start von Hand ablegen, nicht mehr bei jedem Release.
+angenommen. Entscheidungen des Auftraggebers (25.12.2026):
+- 0.9.1 mit dem Sicherheitsfehler sofort, der Rest danach.
+- Projektordner: in der Vorschau je Ordner fragen (siehe R2).
+- Keine eigene Grafikkarte: Sprachmodell rechnet auf dem Prozessor, keine
+  Grafikkarten-Unterstützung einbauen. Rechenzeit klein halten (R4, R6).
+- Trefferquote wird vorerst nicht gemessen (R11 zurückgestellt).
 
 Vorbereitung 1.0 – Dateien, die zusammengehören
 - [R2] Projektordner erkennen (Webseite, Spiel, Programmcode) und nicht
-  auseinandersortieren.
+  auseinandersortieren. In der Vorschau je Ordner fragen: liegen lassen,
+  als Ganzes verschieben oder doch einzeln sortieren. Vorauswahl: liegen
+  lassen.
 - [R3] Zusammengehörige Dateien gemeinsam verschieben: iPhone-Foto und
   Live-Video, RAW und JPEG, Bearbeitungsdaten (.xmp, .aae).
 - [R5] Gescannte PDFs auch in den Vorschlägen lesen (Texterkennung gibt es
   schon in ki/analyse.rs); nicht lesbare Dateien anzeigen.
-- [R11] Trefferquote mit echten Fotos und Dokumenten messen, danach die
-  Schwellen abstimmen.
+- [R11, zurückgestellt] Trefferquote mit echten Fotos und Dokumenten
+  messen, danach die Schwellen abstimmen.
 
 KI-Update
 - [R4] Sprachmodell sucht übergreifende Themen in Dokumenten und Fotos
@@ -57,6 +54,10 @@ Frühere Punkte
   abstimmen.
 
 Erledigt
+- 0.9.1 (25.12.2026): [R1] gemeinsame Schutzregeln (plattform::Schutz) für
+  Suche, Sortieren, KI, ähnliche Fotos, Standort und das Entfernen leerer
+  Ordner; [R10] wieder alle Tests im Bau; [R12] KI-Modelle nicht mehr am
+  Release, nur noch auf Wunsch von Hand.
 - 0.9 (22.12.2026): Neues Design nach Entwurf (Punkte 1-8). KI-Vorschläge
   1-7 mit Foto-Übersicht; HEIC im Hilfsprozess; Sprachmodell wieder
   wählbar mit Selbsttest. Ungeprüft: HEIC mit echten iPhone-Fotos,

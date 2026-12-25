@@ -139,12 +139,6 @@ pub fn erfassen(
     let mut fehler = Vec::new();
     let quellen = quellen_bereinigen(&opt.quellen, &mut fehler);
 
-    let mut ausschluss: Vec<PathBuf> = plattform::standard_ausschluss_ordner();
-    ausschluss.extend(opt.ausschluss_ordner.iter().cloned());
-    let ausschluss: Vec<PathBuf> = ausschluss.into_iter().map(|p| plattform::normalisieren(&p).unwrap_or(p)).collect();
-    let datenordner = plattform::datenordner().map(|p| plattform::normalisieren(&p).unwrap_or(p));
-    let namen = plattform::standard_ausschluss_namen();
-
     let mut lw = Laufwerke { db, scan, nach_geraet: HashMap::new(), infos: HashMap::new() };
     let mut ueb = Uebersprungen::default();
     let mut anzahl: u64 = 0;
@@ -181,16 +175,14 @@ pub fn erfassen(
                 quell_praefixe.push((qlw, plattform::pfad_zu_bytes(qrel)));
             }
 
-            let aktive: Vec<&PathBuf> = ausschluss
+            // Ausschlüsse des Nutzers gelten nicht, wenn er genau darin sucht
+            let eigene: Vec<PathBuf> = opt
+                .ausschluss_ordner
                 .iter()
-                .filter(|a| {
-                    let ist_daten = datenordner.as_ref().is_some_and(|d| d == *a);
-                    ist_daten || !plattform::liegt_in(quelle, a)
-                })
+                .map(|p| plattform::normalisieren(p).unwrap_or_else(|_| p.clone()))
+                .filter(|a| !plattform::liegt_in(quelle, a))
                 .collect();
-            let ist_ausgeschlossen = |p: &Path, name: &str| -> bool {
-                aktive.iter().any(|a| plattform::liegt_in(p, a)) || namen.iter().any(|m| plattform::name_passt(name, m))
-            };
+            let schutz = plattform::Schutz::neu(quelle, &eigene);
 
             // Windows: ein Laufwerk je Quelle (eingehängte Ordner anderer
             // Laufwerke werden nicht betreten). Linux: Laufwerk je Datei.
@@ -219,12 +211,9 @@ pub fn erfassen(
                     continue;
                 }
                 if ft.is_dir() {
-                    if eintrag.depth() > 0 {
-                        let name = eintrag.file_name().to_string_lossy();
-                        if ist_ausgeschlossen(eintrag.path(), &name) {
-                            ueb.ausgeschlossene_ordner += 1;
-                            it.skip_current_dir();
-                        }
+                    if eintrag.depth() > 0 && schutz.ordner(eintrag.path()).is_some() {
+                        ueb.ausgeschlossene_ordner += 1;
+                        it.skip_current_dir();
                     }
                     continue;
                 }

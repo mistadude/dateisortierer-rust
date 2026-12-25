@@ -81,6 +81,8 @@ pub struct Plan {
     pub bezug: Option<i64>,
     /// Nach dem Sortieren leere Ordner hierunter entfernen [F19].
     pub aufraeumen: Vec<PathBuf>,
+    /// Vom Nutzer ausgeschlossene Ordner: dort nichts aufräumen (0.9.1).
+    pub geschuetzt: Vec<PathBuf>,
     /// Setzt einen unterbrochenen Lauf fort [S9].
     pub fortsetzung_von: Option<i64>,
 }
@@ -382,6 +384,7 @@ fn quarantaene_aus_liste(
         zielordner,
         bezug: None,
         aufraeumen: Vec::new(),
+        geschuetzt: Vec::new(),
         fortsetzung_von: None,
     }
 }
@@ -681,7 +684,7 @@ pub fn ausfuehren(
     }
     if matches!(plan.art, LaufArt::Sortieren | LaufArt::Themen) && !abgebrochen {
         for q in &plan.aufraeumen {
-            bericht.ordner_entfernt += leere_ordner_entfernen(q, &plan.zielordner);
+            bericht.ordner_entfernt += leere_ordner_entfernen(q, &plan.zielordner, &plan.geschuetzt);
         }
     }
     bericht.zielordner = plan.zielordner.clone();
@@ -714,17 +717,24 @@ const SYSTEMDATEIEN: [&str; 3] = ["thumbs.db", "desktop.ini", ".ds_store"];
 /// Leere Ordner unterhalb von `wurzel` entfernen (die Wurzel selbst bleibt).
 /// Als leer gilt ein Ordner, der höchstens Systemdateien wie Thumbs.db
 /// enthält. Ordner mit Verknüpfungen/Links bleiben stehen [F19].
-pub fn leere_ordner_entfernen(wurzel: &Path, ausnahmen: &[PathBuf]) -> u64 {
+/// System-, Programm-, versteckte und `geschuetzt`e Ordner werden nicht
+/// betreten (0.9.1).
+pub fn leere_ordner_entfernen(wurzel: &Path, ausnahmen: &[PathBuf], geschuetzt: &[PathBuf]) -> u64 {
+    if plattform::quelle_gesperrt(wurzel) {
+        return 0;
+    }
+    let schutz = plattform::Schutz::zum_verschieben(wurzel, geschuetzt);
     let mut n = 0;
-    let ordner: Vec<PathBuf> = walkdir::WalkDir::new(wurzel)
+    let mut ordner: Vec<PathBuf> = walkdir::WalkDir::new(wurzel)
         .follow_links(false)
-        .contents_first(true)
-        .min_depth(1)
         .into_iter()
+        .filter_entry(|e| e.depth() == 0 || (e.file_type().is_dir() && schutz.ordner(e.path()).is_none()))
         .flatten()
-        .filter(|e| e.file_type().is_dir())
+        .filter(|e| e.depth() > 0)
         .map(|e| e.into_path())
         .collect();
+    // Unterordner vor ihren Oberordnern
+    ordner.reverse();
     for o in ordner {
         if ausnahmen.iter().any(|a| plattform::liegt_in(&o, a) || plattform::liegt_in(a, &o))
             || o.components().any(|c| c.as_os_str() == QUARANTAENE)
@@ -882,6 +892,7 @@ pub fn rueckgaengig_planen(datenbank: &Path, lauf: i64) -> Result<Plan, Fehlschl
         zielordner: Vec::new(),
         bezug: Some(lauf),
         aufraeumen: Vec::new(),
+        geschuetzt: Vec::new(),
         fortsetzung_von: None,
     })
 }
@@ -945,6 +956,7 @@ pub fn fortsetzen_planen(datenbank: &Path, lauf: i64) -> Result<Plan, Fehlschlag
         zielordner: Vec::new(),
         bezug: None,
         aufraeumen: Vec::new(),
+        geschuetzt: Vec::new(),
         fortsetzung_von: Some(lauf),
     })
 }

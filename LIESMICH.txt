@@ -1,7 +1,18 @@
-DATEISORTIERER – Version 0.9
-============================
+DATEISORTIERER – Version 0.9.1
+==============================
 Für den ersten Start gibt es eine Schritt-für-Schritt-Anleitung:
 ANLEITUNG.txt. Diese Datei hier ist das Nachschlagewerk.
+
+NEU IN 0.9.1
+- Fehler behoben: "Sortieren" und die KI haben System- und Programmordner
+  nicht übersprungen, wenn ein ganzes Laufwerk oder der Benutzerordner
+  gewählt war. Diese Ordner bleiben jetzt unangetastet:
+    Windows, Program Files, ProgramData, AppData, Windows.old (auch auf
+    der Platte eines alten Computers), Systemordner von Linux, der
+    Programmordner "Dateisortierer" selbst sowie beim Verschieben alle
+    versteckten Ordner und Dateien (Name beginnt mit einem Punkt).
+  Auch leere Ordner darin werden nicht mehr entfernt. Was übersprungen
+  wurde, steht in der Vorschau.
 
 NEU IN 0.9
 - Neues Aussehen: Navigation oben (Startseite, Verlauf, Quarantäne,

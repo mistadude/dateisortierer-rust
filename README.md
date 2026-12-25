@@ -15,7 +15,9 @@ ohne dass Daten verloren gehen. Optional mit lokaler KI zur Themen-Sortierung.
 | M5 | Restpunkte: eigene Ausschlüsse, bevorzugte Ordner, Restzeit, getrennte Laufwerke, Pfadlängen, Messung | erledigt |
 | M6 | KI-Themen: Screenshots, eigene Fotos, Rechnungen, Verträge (DE/EN) | erledigt |
 | 0.7 | KI-Update: Bildmodell + Texterkennung statt Sprachmodell, Rückfrage mit Vorschaubildern, hell/dunkel | erledigt |
-| 0.8 / M7 | Alltags-Themen + eigene Themen, Reisen/Ereignisse, Metadaten, ähnliche Fotos, Standort-Prüfung, Robustheit, Auslieferung (Lizenzen, Anleitung, Testmatrix) | **Release-Kandidat, zum Test** |
+| 0.8 / M7 | Alltags-Themen + eigene Themen, Reisen/Ereignisse, Metadaten, ähnliche Fotos, Standort-Prüfung, Robustheit, Auslieferung (Lizenzen, Anleitung, Testmatrix) | erledigt |
+| 0.9 | Neues Design, KI-Vorschläge mit Foto-Übersicht, HEIC, wählbares Sprachmodell | erledigt |
+| 0.9.1 | System- und Programmordner beim Sortieren und bei der KI gesperrt, wieder alle Tests im Bau | **zum Test** |
 | 1.0 | nach den Handtests (docs/TESTMATRIX.txt) | offen |
 
 ## Herunterladen

@@ -1,9 +1,11 @@
 # Baut den Dateisortierer für Windows und Linux.
-# - Bei jedem Hochladen (push/Pull Request): neue Testfälle + fertige
+# - Bei jedem Hochladen (push/Pull Request): alle Tests + fertige
 #   Programme als "Artifacts". Es wird KEIN KI-Modell abgelegt.
-# - Job "ki-neu": prüft die neuen KI-Funktionen mit echten Modellen
+# - Bei einem Release (Tag v…) kommen die Programme zusätzlich dorthin,
+#   ebenfalls ohne KI-Modell.
+# - Job "ki-neu": prüft die KI-Funktionen mit echten Modellen
 #   (nur aus dem Zwischenspeicher, nichts wird abgelegt).
-# - Job "modelle": nur bei einem Release (Tag) oder von Hand gestartet –
+# - Job "modelle": nur von Hand gestartet (Actions -> "Run workflow") –
 #   packt den Ordner "modelle" als ZIP.
 
 name: Bauen und testen
@@ -98,9 +100,9 @@ jobs:
             echo "::warning::Ortsdatenbank fehlt – Reisen werden nur mit Datum benannt"
           fi
 
-      # Nur die neuen Testfälle (neu09_*) und der angepasste Oberflächen-Test
-      - name: Neue Tests
-        run: cargo test --release --workspace -- neu09 oberflaeche_ablauf farben_hell_und_dunkel
+      # Alle Tests; die mit echten KI-Modellen folgen weiter unten
+      - name: Tests
+        run: cargo test --release --workspace
 
       - name: Programm bauen
         run: cargo build --release -p app
@@ -201,17 +203,17 @@ jobs:
           pip install --quiet pillow reportlab
           python3 werkzeuge/ki/testbilder.py ki-test
 
-      - name: Neue KI-Funktionen mit echten Modellen testen
+      - name: KI mit echten Modellen testen (alle)
         env:
           DATEISORTIERER_MODELLE: ${{ github.workspace }}/modelle
           KI_TESTBILDER: ${{ github.workspace }}/ki-test
           DATEISORTIERER_TEST_SPRACHMODELL: ${{ github.workspace }}/modelle-sprache/Qwen3.5-0.8B-Q4_K_M.gguf
           DATEISORTIERER_TEST_PROJEKTOR: ${{ github.workspace }}/modelle-sprache/mmproj-F16.gguf
-        run: cargo test --release -p ki --features sprachmodell --test neu09 -- --nocapture --test-threads=1
+        run: cargo test --release -p ki --features sprachmodell --test neu09 --test ablauf -- --nocapture --test-threads=1
 
   modelle:
     # Modelle nur auf ausdrücklichen Wunsch ablegen (spart Speicher auf GitHub)
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     env:
       CARGO_TERM_COLOR: always
