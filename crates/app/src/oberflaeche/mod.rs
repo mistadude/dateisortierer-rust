@@ -570,7 +570,8 @@ impl App {
             return Zustand::KiEreignisse { erg, nr, name, auswahl, gross: None };
         }
         self.vorschau.leeren();
-        let plan = ki::planen(&erg, self.einst.sort_aufnahmedatum);
+        let mut plan = ki::planen(&erg, self.einst.sort_aufnahmedatum);
+        plan.geschuetzt = self.einst.ausschluesse.clone();
         Zustand::Vorschau { plan: Box::new(plan), zurueck: Zurueck::Ki, bestaetigen: false }
     }
 
@@ -1180,11 +1181,12 @@ impl App {
                         self.zustand = Zustand::Vorschlaege(a);
                         return;
                     };
-                    let plan = if v.art == ki::vorschlaege::VorschlagArt::KannWeg {
+                    let mut plan = if v.art == ki::vorschlaege::VorschlagArt::KannWeg {
                         ki::vorschlaege::plan_quarantaene(v, &self.ki_ordner, &self.einst.quarantaene_ort)
                     } else {
                         ki::vorschlaege::plan_verschieben(v, self.einst.sort_aufnahmedatum)
                     };
+                    plan.geschuetzt = self.einst.ausschluesse.clone();
                     self.zustand = Zustand::Vorschau {
                         plan: Box::new(plan),
                         zurueck: Zurueck::Vorschlaege(a),

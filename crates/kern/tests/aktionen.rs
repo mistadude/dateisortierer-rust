@@ -162,6 +162,7 @@ fn nie_ueberschreiben_und_kopieren_ueber_laufwerke() {
         zielordner: vec![],
         bezug: None,
         aufraeumen: vec![],
+        geschuetzt: vec![],
         fortsetzung_von: None,
     };
     let b = ausfuehren(&u, &plan);

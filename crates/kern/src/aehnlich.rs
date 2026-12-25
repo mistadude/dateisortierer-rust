@@ -218,9 +218,10 @@ pub fn suchen(
     melde: &mut dyn FnMut(Fortschritt),
 ) -> Result<Vec<AehnlicheGruppe>, Fehlschlag> {
     let db = datenbank::Datenbank::oeffnen(datenbank)?;
-    let namen = plattform::standard_ausschluss_namen();
     let mut pfade: Vec<(PathBuf, u64, Option<SystemTime>)> = Vec::new();
     for q in quellen {
+        let q = &plattform::normalisieren(q).unwrap_or_else(|_| q.clone());
+        let schutz = plattform::Schutz::neu(q, ausschluss);
         let mut it = WalkDir::new(q).follow_links(false).into_iter();
         while let Some(e) = it.next() {
             let Ok(e) = e else { continue };
@@ -228,11 +229,7 @@ pub fn suchen(
                 return Err(Fehlschlag::Abgebrochen);
             }
             if e.file_type().is_dir() {
-                let name = e.file_name().to_string_lossy();
-                if e.depth() > 0
-                    && (ausschluss.iter().any(|a| plattform::liegt_in(e.path(), a))
-                        || namen.iter().any(|m| plattform::name_passt(&name, m)))
-                {
+                if e.depth() > 0 && schutz.ordner(e.path()).is_some() {
                     it.skip_current_dir();
                 }
                 continue;

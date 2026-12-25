@@ -15,7 +15,8 @@ Auf der GitHub-Seite des Projekts rechts auf "Releases" klicken und die
 neueste Version öffnen. Dort liegen:
   Dateisortierer-windows.zip     – Programm für Windows 10/11
   Dateisortierer-linux.tar.gz    – Programm für Linux (z. B. Linux Mint)
-  Dateisortierer-modelle.zip     – KI-Modelle (etwa 0,8 GB, freiwillig)
+Die KI-Modelle (Dateisortierer-modelle.zip, etwa 0,8 GB, freiwillig)
+liegen nur beim Release 0.7, weil sie sich seitdem nicht geändert haben.
 Die Modelle brauchst du nur einmal. Bei einem Update genügt es, das
 Programm neu herunterzuladen – der Ordner "modelle" bleibt.
 

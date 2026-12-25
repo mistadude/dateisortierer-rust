@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use kern::aktionen::{GeplanteAktion, LaufArt, Plan, QuarantaeneOrt};
 use kern::scan::zeit_ns;
 use kern::{Datei, Fehler, Fehlschlag, Fortschritt, Phase};
+use plattform::Sperre;
 use walkdir::WalkDir;
 
 use crate::analyse::{melden, name_bytes, themenordner, vorbereiten_parallel, KiErgebnis};
@@ -189,14 +190,20 @@ fn sammeln(
     mit_themenordnern: bool,
     abbruch: &AtomicBool,
     melde: &mut dyn FnMut(Fortschritt),
+    warnungen: &mut Vec<String>,
 ) -> Result<Vec<Datensatz>, Fehlschlag> {
-    let namen = plattform::standard_ausschluss_namen();
+    let mut gesperrt = 0u64;
     let kat = Katalog::standard();
     let mut liste = Vec::new();
     let mut letzte = Instant::now() - Duration::from_secs(1);
     for basis in &opt.ordner {
         let basis = plattform::normalisieren(basis).unwrap_or_else(|_| basis.clone());
         let ausnahmen = if mit_themenordnern { Vec::new() } else { themenordner(&basis, &kat) };
+        if plattform::quelle_gesperrt(&basis) {
+            gesperrt += 1;
+            continue;
+        }
+        let schutz = plattform::Schutz::zum_verschieben(&basis, &opt.ausschluss_ordner);
         let mut it = WalkDir::new(&basis).follow_links(false).into_iter();
         while let Some(e) = it.next() {
             let Ok(e) = e else { continue };
@@ -204,13 +211,13 @@ fn sammeln(
                 return Err(Fehlschlag::Abgebrochen);
             }
             if e.file_type().is_dir() {
-                let name = e.file_name().to_string_lossy();
-                if e.depth() > 0
-                    && (ausnahmen.iter().any(|a| plattform::liegt_in(e.path(), a))
-                        || opt.ausschluss_ordner.iter().any(|a| plattform::liegt_in(e.path(), a))
-                        || namen.iter().any(|m| plattform::name_passt(&name, m)))
-                {
-                    it.skip_current_dir();
+                if e.depth() > 0 {
+                    if ausnahmen.iter().any(|a| plattform::liegt_in(e.path(), a)) {
+                        it.skip_current_dir();
+                    } else if let Some(s) = schutz.ordner(e.path()) {
+                        gesperrt += u64::from(matches!(s, Sperre::System | Sperre::Versteckt));
+                        it.skip_current_dir();
+                    }
                 }
                 continue;
             }
@@ -222,7 +229,7 @@ fn sammeln(
                 continue;
             }
             let Ok(meta) = e.metadata() else { continue };
-            if plattform::ist_cloud_platzhalter(&meta) || meta.len() == 0 {
+            if plattform::ist_cloud_platzhalter(&meta) || meta.len() == 0 || schutz.datei(e.path(), &meta) {
                 continue;
             }
             if letzte.elapsed() >= Duration::from_millis(100) {
@@ -238,6 +245,7 @@ fn sammeln(
             });
         }
     }
+    warnungen.extend(crate::analyse::gesperrt_hinweis(gesperrt));
     Ok(liste)
 }
 
@@ -440,7 +448,7 @@ pub fn vorschlagen(
     let mut erg = Vorschlaege::default();
     let db = datenbank::Datenbank::oeffnen(&opt.datenbank)?;
     let liste = modellliste(&opt.modellordner);
-    let dateien = sammeln(opt, false, abbruch, melde)?;
+    let dateien = sammeln(opt, false, abbruch, melde, &mut erg.warnungen)?;
     let bilder: Vec<&Datensatz> = dateien.iter().filter(|d| d.art == Art::Bild).collect();
     erg.fotos = bilder.len();
     erg.dokumente = dateien.len() - bilder.len();
@@ -640,7 +648,7 @@ pub fn suchen(
         erg.warnungen.push("Bildmodell nicht gefunden (Ordner „modelle“) – die Suche ist nicht möglich.".into());
         return Ok(erg);
     };
-    let dateien = sammeln(opt, true, abbruch, melde)?;
+    let dateien = sammeln(opt, true, abbruch, melde, &mut erg.warnungen)?;
     let bilder: Vec<&Datensatz> = dateien.iter().filter(|d| d.art == Art::Bild).collect();
     erg.fotos = bilder.len();
     let eingabe: Vec<(&Path, u64, i64)> = bilder.iter().map(|d| (d.pfad.as_path(), d.groesse, d.mtime_ns)).collect();
@@ -762,6 +770,7 @@ pub fn plan_verschieben(v: &Vorschlag, aufnahmedatum: bool) -> Plan {
         zielordner,
         bezug: None,
         aufraeumen: basen,
+        geschuetzt: Vec::new(),
         fortsetzung_von: None,
     }
 }

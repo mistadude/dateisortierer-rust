@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use kern::aktionen::{GeplanteAktion, LaufArt, Plan};
 use kern::scan::zeit_ns;
 use kern::{Fehler, Fehlschlag, Fortschritt, Phase};
+use plattform::Sperre;
 use walkdir::WalkDir;
 
 use crate::bild::{self, Bildmodell, Urteil};
@@ -141,12 +142,17 @@ fn sammeln(
     melde: &mut dyn FnMut(Fortschritt),
     erg: &mut KiErgebnis,
 ) -> Result<Vec<Kandidat>, Fehlschlag> {
-    let namen = plattform::standard_ausschluss_namen();
     let mut liste = Vec::new();
+    let mut gesperrt = 0u64;
     let mut letzte = Instant::now() - Duration::from_secs(1);
     for basis in &opt.ordner {
         let basis = plattform::normalisieren(basis).unwrap_or_else(|_| basis.clone());
         let ausnahmen = themenordner(&basis, &opt.katalog);
+        if plattform::quelle_gesperrt(&basis) {
+            gesperrt += 1;
+            continue;
+        }
+        let schutz = plattform::Schutz::zum_verschieben(&basis, &opt.ausschluss_ordner);
         let mut it = WalkDir::new(&basis).follow_links(false).into_iter();
         while let Some(e) = it.next() {
             let Ok(e) = e else { continue };
@@ -154,13 +160,13 @@ fn sammeln(
                 return Err(Fehlschlag::Abgebrochen);
             }
             if e.file_type().is_dir() {
-                let name = e.file_name().to_string_lossy();
-                if e.depth() > 0
-                    && (ausnahmen.iter().any(|a| plattform::liegt_in(e.path(), a))
-                        || opt.ausschluss_ordner.iter().any(|a| plattform::liegt_in(e.path(), a))
-                        || namen.iter().any(|m| plattform::name_passt(&name, m)))
-                {
-                    it.skip_current_dir();
+                if e.depth() > 0 {
+                    if ausnahmen.iter().any(|a| plattform::liegt_in(e.path(), a)) {
+                        it.skip_current_dir();
+                    } else if let Some(s) = schutz.ordner(e.path()) {
+                        gesperrt += u64::from(matches!(s, Sperre::System | Sperre::Versteckt));
+                        it.skip_current_dir();
+                    }
                 }
                 continue;
             }
@@ -176,7 +182,7 @@ fn sammeln(
                 continue;
             }
             let Ok(meta) = e.metadata() else { continue };
-            if plattform::ist_cloud_platzhalter(&meta) || meta.len() == 0 {
+            if plattform::ist_cloud_platzhalter(&meta) || meta.len() == 0 || schutz.datei(e.path(), &meta) {
                 continue;
             }
             if letzte.elapsed() >= Duration::from_millis(100) {
@@ -192,7 +198,17 @@ fn sammeln(
             });
         }
     }
+    erg.warnungen.extend(gesperrt_hinweis(gesperrt));
     Ok(liste)
+}
+
+/// Hinweis auf übersprungene System-, Programm- und versteckte Ordner.
+pub(crate) fn gesperrt_hinweis(n: u64) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 System-, Programm- oder versteckter Ordner bleibt unangetastet.".into()),
+        n => Some(format!("{n} System-, Programm- oder versteckte Ordner bleiben unangetastet.")),
+    }
 }
 
 pub(crate) fn melden(melde: &mut dyn FnMut(Fortschritt), phase: Phase, erledigt: usize, gesamt: usize, pfad: Option<&Path>) {
@@ -854,6 +870,7 @@ pub fn planen(erg: &KiErgebnis, aufnahmedatum: bool) -> Plan {
         zielordner,
         bezug: None,
         aufraeumen: basen,
+        geschuetzt: Vec::new(),
         fortsetzung_von: None,
     }
 }

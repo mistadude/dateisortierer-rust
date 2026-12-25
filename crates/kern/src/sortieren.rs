@@ -138,7 +138,6 @@ pub fn planen(
             Ziel::Gemeinsam(p) => plattform::normalisieren(p).unwrap_or_else(|_| p.clone()),
         })
         .collect();
-    let namen = plattform::standard_ausschluss_namen();
     let ausschluss: Vec<PathBuf> =
         opt.ausschluss_ordner.iter().map(|p| plattform::normalisieren(p).unwrap_or_else(|_| p.clone())).collect();
     let mut aktionen: Vec<GeplanteAktion> = Vec::new();
@@ -150,6 +149,16 @@ pub fn planen(
     let mut bedarf: HashMap<PathBuf, u64> = HashMap::new();
 
     for (quelle, zielwurzel) in quellen.iter().zip(&zielwurzeln) {
+        // Nie im System oder bei installierten Programmen sortieren (0.9.1) [F2]
+        if plattform::quelle_gesperrt(quelle) {
+            hinweise.push(Fehler {
+                pfad: quelle.clone(),
+                meldung: "System- oder Programmordner – hier wird nichts sortiert".into(),
+            });
+            continue;
+        }
+        let schutz = plattform::Schutz::zum_verschieben(quelle, &ausschluss);
+        let mut geschuetzte_dateien = 0u64;
         let qmeta = match fs::metadata(quelle) {
             Ok(m) => m,
             Err(e) => {
@@ -216,12 +225,18 @@ pub fn planen(
             let ft = e.file_type();
             if ft.is_dir() {
                 if e.depth() > 0 {
-                    let name = e.file_name().to_string_lossy();
                     // Zielordner selbst, andere Zielordner, Quarantäne, System [F15, F2]
-                    if zielwurzeln.iter().any(|z| plattform::liegt_in(e.path(), z))
-                        || ausschluss.iter().any(|a| plattform::liegt_in(e.path(), a))
-                        || namen.iter().any(|m| plattform::name_passt(&name, m))
-                    {
+                    if zielwurzeln.iter().any(|z| plattform::liegt_in(e.path(), z)) {
+                        it.skip_current_dir();
+                    } else if let Some(sperre) = schutz.ordner(e.path()) {
+                        let grund = match sperre {
+                            plattform::Sperre::System => Some("System- oder Programmordner – bleibt unangetastet"),
+                            plattform::Sperre::Versteckt => Some("Versteckter Ordner – bleibt unangetastet"),
+                            _ => None,
+                        };
+                        if let Some(g) = grund {
+                            hinweise.push(Fehler { pfad: e.path().to_path_buf(), meldung: g.into() });
+                        }
                         it.skip_current_dir();
                     }
                 }
@@ -231,6 +246,10 @@ pub fn planen(
                 continue;
             }
             let Ok(meta) = e.metadata() else { continue };
+            if schutz.datei(e.path(), &meta) {
+                geschuetzte_dateien += 1;
+                continue;
+            }
             anzahl += 1;
             if letzte.elapsed() >= Duration::from_millis(100) {
                 letzte = Instant::now();
@@ -345,6 +364,12 @@ pub fn planen(
                 quelle_behalten: opt.kopieren,
             });
         }
+        if geschuetzte_dateien > 0 {
+            hinweise.push(Fehler {
+                pfad: quelle.clone(),
+                meldung: format!("Versteckte und Systemdateien bleiben unangetastet: {geschuetzte_dateien}"),
+            });
+        }
         if !gleich {
             warnungen.push(format!(
                 "Ziel {} liegt auf einem anderen Laufwerk als {}: Dateien werden kopiert und geprüft – das dauert länger.",
@@ -389,6 +414,7 @@ pub fn planen(
         warnungen,
         zielordner: zw,
         bezug: None,
+        geschuetzt: ausschluss,
         aufraeumen: if opt.leere_ordner_entfernen && !opt.kopieren { quellen } else { Vec::new() },
         fortsetzung_von: None,
     })

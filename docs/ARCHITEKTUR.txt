@@ -511,3 +511,11 @@ NACHTRAG 0.9 (22.12.2026)
   Das Text-Teil des Bildmodells wird je Lauf kurz geladen.
 - app/ansicht_vorschlaege.rs: eine Foto-Übersicht für alle Vorschläge und
   Ereignisse.
+
+NACHTRAG 0.9.1 (25.12.2026)
+---------------------------
+plattform::Schutz enthält die Regeln, welche Ordner und Dateien
+unangetastet bleiben. Jede Funktion, die Ordner durchgeht, muss sie
+benutzen: Schutz::neu (suchen, lesen) oder Schutz::zum_verschieben
+(zusätzlich alles Versteckte). plattform::quelle_gesperrt lehnt
+Systemordner als Quelle beim Sortieren und bei der KI ab.

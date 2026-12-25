@@ -359,6 +359,155 @@ pub fn standard_ausschluss_namen() -> Vec<String> {
     ]
 }
 
+/// Ordnernamen von Windows und seinen Programmen. Sie werden in jeder Tiefe
+/// übersprungen – auch auf anderen Laufwerken, z. B. auf der Platte eines
+/// alten Computers (0.9.1) [F2].
+const SYSTEM_NAMEN: [&str; 9] = [
+    "AppData",
+    "Program Files",
+    "Program Files (x86)",
+    "ProgramData",
+    "Windows.old",
+    "$Win*",
+    "$SysReset",
+    "MSOCache",
+    "WindowsApps",
+];
+
+/// Warum ein Ordner übersprungen wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sperre {
+    /// Vom Nutzer ausgeschlossen
+    Nutzer,
+    /// Papierkorb, Quarantäne und Ähnliches
+    Papierkorb,
+    /// System, installierte Programme oder deren Daten
+    System,
+    /// Versteckt (Name beginnt mit einem Punkt)
+    Versteckt,
+}
+
+/// Gemeinsame Regeln, welche Ordner und Dateien unterhalb einer Quelle
+/// unangetastet bleiben (0.9.1). Alle Funktionen, die Ordner durchgehen,
+/// benutzen dieselben Regeln.
+pub struct Schutz {
+    system: Vec<PathBuf>,
+    nutzer: Vec<PathBuf>,
+    namen: Vec<String>,
+    heim: Option<PathBuf>,
+    versteckte: bool,
+    programm: Option<PathBuf>,
+}
+
+fn normal(p: PathBuf) -> PathBuf {
+    normalisieren(&p).unwrap_or(p)
+}
+
+/// Persönlicher Ordner des Nutzers.
+fn heimordner() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+impl Schutz {
+    /// Regeln zum Suchen und Lesen. Liegt die Quelle selbst in einem
+    /// Systemordner, wurde er bewusst gewählt und zählt hier nicht.
+    pub fn neu(quelle: &Path, nutzer: &[PathBuf]) -> Schutz {
+        let daten = datenordner().map(normal);
+        let mut system: Vec<PathBuf> = standard_ausschluss_ordner()
+            .into_iter()
+            .map(normal)
+            .filter(|a| daten.as_ref() == Some(a) || !liegt_in(quelle, a))
+            .collect();
+        // Das eigene Programm samt Modellen
+        let programm = std::env::current_exe().ok().map(normal);
+        if let Some(o) = programm.as_ref().and_then(|p| p.parent()) {
+            system.push(o.join("modelle"));
+            if o.file_name().is_some_and(|n| namen_gleich(&n.to_string_lossy(), "Dateisortierer")) {
+                system.push(o.to_path_buf());
+            }
+        }
+        Schutz {
+            system,
+            nutzer: nutzer.iter().cloned().map(normal).collect(),
+            namen: standard_ausschluss_namen(),
+            heim: heimordner().map(normal),
+            versteckte: false,
+            programm,
+        }
+    }
+
+    /// Regeln zum Verschieben: zusätzlich bleiben alle versteckten Ordner
+    /// und Dateien (z. B. „.git“, „.config“) unangetastet.
+    pub fn zum_verschieben(quelle: &Path, nutzer: &[PathBuf]) -> Schutz {
+        Schutz { versteckte: true, ..Schutz::neu(quelle, nutzer) }
+    }
+
+    /// Muss dieser Unterordner übersprungen werden? (nicht für die Quelle selbst)
+    pub fn ordner(&self, pfad: &Path) -> Option<Sperre> {
+        let name = pfad.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        if self.namen.iter().any(|m| name_passt(&name, m)) {
+            return Some(Sperre::Papierkorb);
+        }
+        if self.nutzer.iter().any(|a| liegt_in(pfad, a)) {
+            return Some(Sperre::Nutzer);
+        }
+        if self.system.iter().any(|a| liegt_in(pfad, a))
+            || SYSTEM_NAMEN.iter().any(|m| name_passt(&name, m))
+            || (namen_gleich(&name, "Windows") && pfad.join("System32").is_dir())
+            || std::fs::symlink_metadata(pfad).is_ok_and(|m| ist_systemdatei(&m))
+        {
+            return Some(Sperre::System);
+        }
+        if name.starts_with('.') && (self.versteckte || self.heim.as_deref() == pfad.parent()) {
+            return Some(Sperre::Versteckt);
+        }
+        None
+    }
+
+    /// Darf diese Datei nicht verschoben werden? (System, versteckt, das
+    /// laufende Programm selbst)
+    pub fn datei(&self, pfad: &Path, meta: &Metadata) -> bool {
+        let name = pfad.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        (self.versteckte && name.starts_with('.'))
+            || ist_systemdatei(meta)
+            || self.programm.as_deref().is_some_and(|p| p == pfad)
+    }
+}
+
+/// Windows kennzeichnet eigene Dateien und Ordner als „versteckt“ UND
+/// „System“ (pagefile.sys, desktop.ini, Recovery …).
+#[allow(unused_variables)]
+pub fn ist_systemdatei(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const VERSTECKT_UND_SYSTEM: u32 = 0x2 | 0x4;
+        meta.file_attributes() & VERSTECKT_UND_SYSTEM == VERSTECKT_UND_SYSTEM
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Liegt der gewählte Ordner selbst im System oder bei den installierten
+/// Programmen? Dort wird nie sortiert, auch nicht auf ausdrücklichen Wunsch.
+pub fn quelle_gesperrt(quelle: &Path) -> bool {
+    // Unter /run liegen bei manchen Linux-Systemen die USB-Platten
+    let run = Path::new("/run");
+    standard_ausschluss_ordner()
+        .into_iter()
+        .map(normal)
+        .any(|a| a != run && liegt_in(quelle, &a))
+        || quelle.components().any(|c| {
+            let n = c.as_os_str().to_string_lossy();
+            namen_gleich(&n, "Program Files") || namen_gleich(&n, "Program Files (x86)")
+        })
+        || quelle.ancestors().any(|p| {
+            p.file_name().is_some_and(|n| namen_gleich(&n.to_string_lossy(), "Windows")) && p.join("System32").is_dir()
+        })
+}
+
 /// Prüft einen Ordnernamen gegen ein einfaches Muster (nur '*' am Ende unterstützt).
 pub fn name_passt(name: &str, muster: &str) -> bool {
     if let Some(prefix) = muster.strip_suffix('*') {
